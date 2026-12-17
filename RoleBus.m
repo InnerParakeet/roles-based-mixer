@@ -651,6 +651,33 @@ static NSString *subKey(id src, NSSet *roles) {
     [u sortUsingSelector:@selector(compare:)];
     return [NSString stringWithFormat:@"%p|%@", (__bridge void *)src, [u componentsJoinedByString:@","]];
 }
+// 2026-12-17 (dialogue dropouts): entries used to live forever. Root builds that never connect their bus (render / waveform requests)
+// left cfgs behind, and later inner requests were answered with those stale subrole mixes, even after the subrole bus was gone
+// (Brian: Dialogue went silent at the same cut twice; switching the plugin off/on cleared it). Entries now carry a time and expire.
+static const double kSubPendTTL = 4.0;
+static void rbSPAdd(NSString *pk, NSDictionary *cfg) {
+    @synchronized (gSubPending) { NSMutableArray *q = gSubPending[pk]; if (!q) gSubPending[pk] = q = [NSMutableArray array];
+        [q addObject:@{ @"cfg": cfg, @"t": @(CFAbsoluteTimeGetCurrent()) }]; }
+}
+static void rbSPDrop(NSString *pk, NSDictionary *cfg) {
+    @synchronized (gSubPending) { NSMutableArray *q = gSubPending[pk];
+        for (NSDictionary *e in [q copy]) if (e[@"cfg"] == cfg) { [q removeObject:e]; break; }
+        if (!q.count) [gSubPending removeObjectForKey:pk]; }
+}
+static NSDictionary *rbSPTake(NSString *pk, unsigned *expired) {
+    NSDictionary *cfg = nil; double now = CFAbsoluteTimeGetCurrent(); unsigned ex = 0;
+    @synchronized (gSubPending) {
+        for (NSString *k in [gSubPending allKeys]) {                       // purge every key, so nothing piles up
+            NSMutableArray *q = gSubPending[k];
+            for (NSDictionary *e in [q copy]) if (now - [e[@"t"] doubleValue] > kSubPendTTL) { [q removeObject:e]; ex++; }
+            if (!q.count) [gSubPending removeObjectForKey:k];
+        }
+        NSMutableArray *q = gSubPending[pk];
+        if (q.count) { NSDictionary *e = q.lastObject; cfg = e[@"cfg"]; [q removeLastObject]; if (!q.count) [gSubPending removeObjectForKey:pk]; }   // newest = current setup
+    }
+    if (expired) *expired = ex;
+    return cfg;
+}
 // cfgs: @[ @{roles, stack?, meter?, uuid?, subs?, subRest?} ]. top = the project-level mix (feeds the master meter)
 static void *assembleMix(id src, SEL _cmd, void *ctx, id opts, id plain, NSArray *cfgs, NSString *tag, BOOL top) {
     id mix = ((id(*)(id,SEL,id,void *,id))objc_msgSend)([gMixClass alloc], SEL_("initWithSourceAudio:context:options:"), src, ctx, plain);
@@ -687,12 +714,12 @@ static void *assembleMix(id src, SEL _cmd, void *ctx, id opts, id plain, NSArray
             NSString *pk = nil;
             if (cfg[@"subs"]) {       // role bus + subrole busses: FCP's effects bus will ask for its dry inner stream later; answer it with the subrole mix
                 pk = subKey(src, cfg[@"roles"]);
-                @synchronized (gSubPending) { NSMutableArray *q = gSubPending[pk]; if (!q) gSubPending[pk] = q = [NSMutableArray array]; [q addObject:cfg]; }
+                rbSPAdd(pk, cfg);
             }
             tCfg = (__bridge void *)cfg; tCfgSrc = (__bridge void *)src; tChild++;
             child = (__bridge_transfer id)gOrigNew(src, _cmd, ctx, opts);
             tChild--; tCfg = NULL; tCfgSrc = NULL;
-            if (!child && pk) @synchronized (gSubPending) { NSMutableArray *q = gSubPending[pk]; [q removeObject:cfg]; if (!q.count) [gSubPending removeObjectForKey:pk]; }
+            if (!child && pk) rbSPDrop(pk, cfg);
         }
         if (!child) { rb_log(@"child %u is nil", idx); continue; }
         err = G_ConnectExt(graph, mixNode, ptr0(child, "graph"), ptr0(child, "pullNode"), idx,
@@ -807,10 +834,10 @@ static void *rb_newStream(id self, SEL _cmd, void *ctx, id opts) {
                     // a role bus (with subrole busses under it) asks for its dry inner stream: answer with the subrole mix
                     id plain = (__bridge id)gOrigAdjust(self, SEL_("_adjustAudioStreamOptions:"), opts);
                     NSSet *pr = msg0(plain, "playRoles"); NSDictionary *cfg = nil;
-                    if (pr.count) {
-                        NSString *pk = subKey(self, pr);
-                        @synchronized (gSubPending) { NSMutableArray *q = gSubPending[pk]; if (q.count) { cfg = q[0]; [q removeObjectAtIndex:0]; if (!q.count) [gSubPending removeObjectForKey:pk]; } }
-                    }
+                    unsigned expired = 0;
+                    if (pr.count) cfg = rbSPTake(subKey(self, pr), &expired);
+                    if (expired) rb_log(@"role-bus inner request: %u stale subrole-mix answer(s) expired", expired);
+                    if (!cfg && gLogAll) rb_log(@"role-bus inner request: no fresh subrole mix -> normal stream (roles %lu)", (unsigned long)pr.count);
                     if (cfg) {
                         tNoMasterMeter++; void *r = NULL;
                         @try { r = buildSubMix(self, _cmd, ctx, opts, cfg); } @finally { tNoMasterMeter--; }

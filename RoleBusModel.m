@@ -274,8 +274,27 @@ static void rbm_markDirty(id stack) {
         for (id o in objs) if ([o respondsToSelector:SEL_("markAsDirty:")]) ((void(*)(id,SEL,id))objc_msgSend)(o, SEL_("markAsDirty:"), nil);
     } @catch (id e) { rb_log(@"markDirty exception %@", e); }
 }
+// 2026-12-17 (dialogue dropouts): marking a shown mix clip's effects dirty makes Final Cut rebuild the playing audio stream
+// (~50-150 ms later), an audible gap after every effect-window tweak during playback, although the running audio unit already
+// has the new value. A parameter-only change during playback now waits: the dirty mark (needed so it is saved with the
+// library) is applied once playback stops. Level / effect-list changes are unchanged (they need the rebuild anyway).
+static NSMutableSet *gRBDeferDirty;
+static BOOL gRBDeferOff;              // test switch: old behaviour
+static BOOL rbm_isPlayingNow(void) { id tl = activeTimeline(); return tl && bool0(tl, "isPlaying"); }
+static void rbm_flushDeferredDirty(void) {
+    if (!gRBDeferDirty.count) return;
+    if (rbm_isPlayingNow()) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ rbm_flushDeferredDirty(); }); return; }
+    id root = rbm_root(); NSArray *uu = [gRBDeferDirty allObjects]; [gRBDeferDirty removeAllObjects];
+    for (NSString *u in uu) { BOOL isClip = NO; id st = root ? rbm_stack(root, u, NO, &isClip) : nil; if (isClip) rbm_markDirty(st); }
+    rb_log(@"rbm: playback stopped, deferred save mark applied to %lu bus(ses)", (unsigned long)uu.count);
+}
 static void rbm_afterChange(NSArray *uuids, NSString *what) {
-    { id root = rbm_root(); for (NSString *u in uuids) { BOOL isClip = NO; id st = rbm_stack(root, u, NO, &isClip); if (isClip) rbm_markDirty(st); } }
+    BOOL defer = gRBSkipRebuild && !gRBDeferOff && rbm_isPlayingNow();
+    { id root = rbm_root(); for (NSString *u in uuids) { BOOL isClip = NO; id st = rbm_stack(root, u, NO, &isClip); if (!isClip) continue;
+        if (defer) { if (!gRBDeferDirty) gRBDeferDirty = [NSMutableSet set]; [gRBDeferDirty addObject:u]; }
+        else rbm_markDirty(st); } }
+    if (defer && gRBDeferDirty.count) { rb_log(@"rbm: parameter-only change during playback, save mark deferred until stop (no stream rebuild)");
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ rbm_flushDeferredDirty(); }); }
     rbRefreshLiveMix();
     NSString *saved = rbm_saveNow();
     BOOL rb = rbm_rebuild();
@@ -783,12 +802,14 @@ static NSString *m_nanTest(id s, SEL c, NSString *role) {      // v470: NaN guar
             else [o appendString:@"no copy"]; }
         o; }));
 }
+static NSString *m_deferOff(id s, SEL c, BOOL off) { gRBDeferOff = off; return [NSString stringWithFormat:@"deferOff=%d pending=%lu", gRBDeferOff, (unsigned long)gRBDeferDirty.count]; }
 static void rbm_install(Class meta) {
 #define M(sel, fn, enc) class_replaceMethod(meta, SEL_(sel), (IMP)fn, enc)
     M("rb_m_chinfo:", m_chinfo, "@@:@");
     M("rb_m_nanTest:", m_nanTest, "@@:@");
     M("rb_m_list", m_list, "@@:");
     M("rb_m_dump", m_dump, "@@:");
+    M("rb_m_deferOff:", m_deferOff, "@@:B");
     M("rb_m_setLevel:role:", m_setLevel, "@@:d@");
     M("rb_m_setLevel:atSeconds:role:", m_setLevelAt, "@@:dd@");
     M("rb_m_moveKeyFrom:to:role:", m_move, "@@:dd@");

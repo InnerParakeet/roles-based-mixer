@@ -158,7 +158,7 @@ static NSString *rbg_setLaneProbe(id s, SEL c, NSString *name, int lane) {
 
 static BOOL gEnforcing, gEnfPending; static int gEnfCount;
 static BOOL rbg_mixViolation(id root);
-static NSArray *rbl_violations(id root); static NSUInteger rbl_repair(id root); static void rbl_poll(void);      // RoleBusOrderFix.m
+static NSArray *rbl_violations(id root); static NSUInteger rbl_repair(id root); static void rbl_poll(void); static BOOL rbl_overlaps(id a, id b);      // RoleBusOrderFix.m
 static BOOL rbg_laneViolation(id root) {
     if (rbg_mixViolation(root)) return YES;
     if (1) return rbl_violations(root).count > 0;      // v386: the order rules live in RoleBusOrderFix.m
@@ -179,7 +179,7 @@ static BOOL rbg_extendInPlace(id root) {
     NSArray *all = rbg_allAnchored(root); NSArray *mixes = findBusClips(root); if (!mixes.count) return NO;
     for (NSDictionary *d in all) {      // lane order must already be fine
         id m = d[@"item"]; if (!isBusClip(m) || isMasterClip(m)) continue; BOOL isSub = isSubMixClip(m); NSString *u = isSub ? busKeyOfClip(m) : mainUUIDOfClip(m); if (!u) return NO; if (!isSub && rbsm_expanded(u)) continue; long lm = rbg_lane(m);
-        for (NSDictionary *e in all) { id x = e[@"item"]; if (isBusClip(x) || x == m) continue; BOOL same = NO; if (isSub) { for (id rr in [msg0(x, "roles") copy]) if ([uidOfRole(rr) isEqual:u]) same = YES; } else same = [mainUUIDOfClip(x) isEqual:u]; if (same && rbg_lane(x) < 0 && rbg_lane(x) >= lm) return NO; }
+        for (NSDictionary *e in all) { id x = e[@"item"]; if (isBusClip(x) || x == m) continue; BOOL same = NO; if (isSub) { for (id rr in [msg0(x, "roles") copy]) if ([uidOfRole(rr) isEqual:u]) same = YES; } else same = [mainUUIDOfClip(x) isEqual:u]; if (same && rbg_lane(x) < 0 && rbg_lane(x) >= lm && rbl_overlaps(x, m)) return NO; }
     }
     CMTimeRange rr = ((CMTimeRange(*)(id,SEL))objc_msgSend)(root, SEL_("clippedRangeInGlobalSpace")); CMTime sd = rb_projectEnd(root);
     if (!CMTIME_IS_NUMERIC(sd) || CMTimeGetSeconds(sd) < 0.1 || CMTimeGetSeconds(sd) >= 7000) return NO;      // v566: never stretch past the 2 h silent media
@@ -212,6 +212,7 @@ static void rbg_enforceNow(void) {
         if (rbg_extendInPlace(root)) return;      // v238
         if (!rbg_mixViolation(root) && rbl_repair(root) && !rbl_violations(root).count) return;      // v386: order repaired in place (replant, undo off, no churn)      // v238: only the project length changed: stretch the mixes where they are (no remove/re-add, nothing jumps)
         { BOOL allSoft = !rbg_mixViolation(root); for (NSDictionary *d in rbl_violations(root)) if (![d[@"soft"] boolValue]) allSoft = NO; if (allSoft) { rb_log(@"lanes: only the role-mix-above-sub-mixes rule is violated and the in-place repair did not settle it; no Hide+Show"); return; } }      // v480
+        if (!rbg_mixViolation(root)) { static double lastNote; double nw = CACurrentMediaTime(); if (nw - lastNote > 30) { lastNote = nw; rb_log(@"lanes: lane order not settled by the in-place repair; no Hide+Show (it re-anchors the same way and closes open effect windows)"); } return; }      // 2026-12-17: Hide+Show only for start/length/duplicate problems
         gEnforcing = YES;
         rb_log(@"lanes: a mix clip is no longer the lowest in its role; re-placing mixes");
         id seq = activeSequence();

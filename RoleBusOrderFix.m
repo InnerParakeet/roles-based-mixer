@@ -9,6 +9,14 @@ static long rbl_topSubMixLane(id root, NSString *mu) { long t = LONG_MIN; for (N
 static int gOFFixes; static BOOL gOFBusy; static NSString *gOFSig; static int gOFSigTries;
 // v487: a sub mix that is hidden from the view (Dialogue lanes collapsed, or hidden by its Roles-row tile) takes no part in the order rules: nothing visible can be wrong, and a replant would be churn that makes FCP rebuild the layers
 static BOOL rbl_hiddenSub(id x) { if (!isSubMixClip(x)) return NO; NSString *k = busKeyOfClip(x), *mu = mainUUIDOfClip(x); return (k && rbui_subHidden(k)) || (mu && !rbsm_expanded(mu)); }
+// 2026-12-17: lane numbers only conflict where clips OVERLAP IN TIME. A clip that never overlaps the mix (e.g. a whoosh hanging before the
+// project start, -4.9..-2.4 s, while the mixes run 0..end) can legally share or sit above the mix lane: FCP has no reason to move it, so a
+// replant never "fixes" it and the old check looped (replant every 4 s + Hide+Show after each edit, which closed the open effect windows).
+static BOOL rbl_overlaps(id a, id b) { @try { CMTimeRange ra = ((CMTimeRange(*)(id,SEL))objc_msgSend)(a, SEL_("clippedRangeInGlobalSpace")), rb = ((CMTimeRange(*)(id,SEL))objc_msgSend)(b, SEL_("clippedRangeInGlobalSpace"));
+    if (!CMTIME_IS_NUMERIC(ra.start) || !CMTIME_IS_NUMERIC(rb.start) || !CMTIME_IS_NUMERIC(ra.duration) || !CMTIME_IS_NUMERIC(rb.duration)) return YES;
+    double a0 = CMTimeGetSeconds(ra.start), a1 = a0 + CMTimeGetSeconds(ra.duration), b0 = CMTimeGetSeconds(rb.start), b1 = b0 + CMTimeGetSeconds(rb.duration);
+    return a0 < b1 - 0.001 && b0 < a1 - 0.001; } @catch (id e) { return YES; } }
+static BOOL rbl_firstOverlappingSubMix(NSArray *all, id x, NSString *mu) { for (NSDictionary *d in all) { id m = d[@"item"]; if (isSubMixClip(m) && !rbl_hiddenSub(m) && [mainUUIDOfClip(m) isEqual:mu] && rbl_overlaps(x, m)) return YES; } return NO; }
 static NSArray *rbl_violations(id root) {
     NSMutableArray *out = [NSMutableArray array]; BOOL org = rbl2_organized();      // v478/v480: with Audio Lanes hidden FCP reports global lane numbers, not per-role ranks: only the role-mix-above-sub-mixes rule is judged then (never a Hide+Show). Old note: with Audio Lanes hidden FCP reports global lane numbers, not per-role ranks: the order rules cannot be judged (and must never trigger a Hide+Show)
     NSArray *all = rbg_allAnchored(root);
@@ -29,7 +37,7 @@ static NSArray *rbl_violations(id root) {
             BOOL same = NO;
             if (isSub) { for (id rr in [msg0(x, "roles") copy]) if ([uidOfRole(rr) isEqual:key]) same = YES; }
             else same = [mainUUIDOfClip(x) isEqual:key];
-            if (!same) continue; long lx = rbg_lane(x); if (lx >= 0) continue;
+            if (!same) continue; long lx = rbg_lane(x); if (lx >= 0) continue; if (!rbl_overlaps(x, m)) continue;
             if (lx > top) top = lx; if (subRuleOnly ? lx > lm : lx >= lm) bad = YES; }
         // 2026-11-22: expanded = each subrole is its own lane group; its mix belongs on that group's top lane (-1). Needed when the subrole's audio is a COMPONENT of a storyline clip (interview lavs): those are not anchored items, so the loop above never sees them (a long test project: mixes restored at launch at -2 drew under the lav audio)
         if (bad && top != LONG_MIN) [out addObject:@{ @"clip": m, @"key": key, @"isSub": @(isSub), @"top": @(top), @"role": rbFirstRole(m) ?: [NSNull null], @"soft": @(subRuleOnly) }];
@@ -40,7 +48,7 @@ static NSArray *rbl_violations(id root) {
       for (NSDictionary *d in all) { id x = d[@"item"]; if (isBusClip(x)) continue; NSString *mu = mainUUIDOfClip(x); if (!mu || !mixLanes[mu] || rbsm_expanded(mu)) continue; long lx = rbg_lane(x); if (lx >= 0) continue;      // v406: expanded = each subrole its own lane group, raw lane numbers of different groups tie and are not comparable (Move Up cannot change them: endless repair loop with Dialogue-3/-4 clips)
        
         BOOL mixed = NO; for (id rr in [msg0(x, "roles") copy]) if ([mixedSubs[mu] containsObject:uidOfRole(rr)]) mixed = YES; if (mixed) continue;
-        if (lx <= [mixLanes[mu] longValue]) [out addObject:@{ @"mv": x, @"mixLane": mixLanes[mu] }]; } }
+        if (lx <= [mixLanes[mu] longValue] && rbl_firstOverlappingSubMix(all, x, mu)) [out addObject:@{ @"mv": x, @"mixLane": mixLanes[mu] }]; } }
     [out sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) { if (a[@"mv"] || b[@"mv"]) return (a[@"mv"] ? 1 : 0) == (b[@"mv"] ? 1 : 0) ? NSOrderedSame : (a[@"mv"] ? NSOrderedDescending : NSOrderedAscending); return [a[@"isSub"] boolValue] == [b[@"isSub"] boolValue] ? NSOrderedSame : ([a[@"isSub"] boolValue] ? NSOrderedAscending : NSOrderedDescending); }];      // subrole mixes first, role mixes last
     return out;
 }
