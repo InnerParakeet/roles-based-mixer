@@ -31,3 +31,6 @@ Quit Final Cut Pro, then delete this folder: `rm -rf ~/Library/Application\ Supp
 
 ## Install / update (developer)
 `tools/install.sh` builds and installs. It refuses while Final Cut Pro is running (never replace a loaded dylib). `tools/install.sh build` only builds.
+
+## License
+MIT, Copyright (c) 2026 InnerParakeet LLC. See `LICENSE`.
