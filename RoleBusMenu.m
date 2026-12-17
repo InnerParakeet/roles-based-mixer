@@ -17,7 +17,8 @@ static void menuHelp(id self, SEL _cmd, id sender) {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSString *open = [fm fileExistsAtPath:man] ? man : ([fm fileExistsAtPath:readme] ? readme : nil);
     rb_log(@"menu: Help -> %@", open ?: @"(no manual found)");
-    if (open) [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:open]]; else NSBeep();
+    if (open) [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:open]];
+    else [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"https://github.com/InnerParakeet/roles-based-mixer#readme"]];      // built without the manual folder (e.g. inside SpliceKit)
 }
 static void menuStyle(id self, SEL _cmd, NSMenuItem *sender) { BOOL single = sender.tag == 1; dispatch_async(dispatch_get_main_queue(), ^{ rbsw_setStyle(single); }); }      // 2026-11-30: Mixing Style (RoleBusSingle.m)
 static void menuNative(id self, SEL _cmd, id sender) { rbn_menuAction(); }

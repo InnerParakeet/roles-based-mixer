@@ -8,13 +8,15 @@ Per-role and master effect busses for Final Cut Pro without compound clips. Load
 - Tested with Final Cut Pro 12.4 and 13.0. The plugin reaches deep into Final Cut's internals, so a new Final Cut version can break it.
 
 ## Build and install from source
-Needs the Xcode command line tools (`clang`). Quit Final Cut Pro first, then:
+Needs the Xcode command line tools (`xcode-select --install`). Quit Final Cut Pro first, then:
 
 ```
 tools/install.sh
 ```
 
 This builds `build/release/RoleBus.dylib` and copies it, `plugin.json`, this README and the manual into `~/Library/Application Support/SpliceKit/plugins/com.innerparakeet.rolebus/`. `tools/install.sh build` only builds.
+
+On first launch the plugin writes a 2-hour silent audio file (~3 MB) to `~/Library/Application Support/RoleBus/BusSilence.m4a`; the mix clips are made from it. Only one copy of the plugin runs at a time: if it is installed twice (for example on its own and inside a SpliceKit build), the second copy stays off.
 
 ## Where things are
 - Manual: `manual/index.html` in this folder, or **Splices > Roles Based Mixer > Roles Based Mixer Help**.

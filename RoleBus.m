@@ -24,6 +24,57 @@
 #include <execinfo.h>
 #include <string.h>
 
+// 2026-12-17: class names get a suffix even when the build passes no -D renames (e.g. a plain clang build inside SpliceKit's
+// Plugins folder), so this copy never shares ObjC class names with another installed copy (tools/install.sh uses _rel).
+#ifndef RBBus
+#define RBBus RBBus_sk
+#endif
+#ifndef RBBusModel
+#define RBBusModel RBBusModel_sk
+#endif
+#ifndef RBLane
+#define RBLane RBLane_sk
+#endif
+#ifndef RBLaneView
+#define RBLaneView RBLaneView_sk
+#endif
+#ifndef RBLaneTip
+#define RBLaneTip RBLaneTip_sk
+#endif
+#ifndef RBMixerView
+#define RBMixerView RBMixerView_sk
+#endif
+#ifndef RBMixerListView
+#define RBMixerListView RBMixerListView_sk
+#endif
+#ifndef RBMixerStrip
+#define RBMixerStrip RBMixerStrip_sk
+#endif
+#ifndef RBMixerFxVC
+#define RBMixerFxVC RBMixerFxVC_sk
+#endif
+#ifndef RBMixerCtl
+#define RBMixerCtl RBMixerCtl_sk
+#endif
+#ifndef RBMixerDoc
+#define RBMixerDoc RBMixerDoc_sk
+#endif
+#ifndef RBFxWatch
+#define RBFxWatch RBFxWatch_sk
+#endif
+#ifndef RBRoleAcc
+#define RBRoleAcc RBRoleAcc_sk
+#endif
+#ifndef RBRoleCtl
+#define RBRoleCtl RBRoleCtl_sk
+#endif
+#ifndef RBRoleTip
+#define RBRoleTip RBRoleTip_sk
+#endif
+#ifndef RBPassView
+#define RBPassView RBPassView_sk
+#endif
+
 static NSString *const kBusPrefix = @"BUS · ";
 static NSString *const kMasterUID = @"__master__";
 static NSString *const kRoleMixSuffix = @" Role Mix";      // v188: "<Role> Role Mix" clips (the old "BUS · " prefix is still recognised)
@@ -1208,9 +1259,31 @@ static void installWaveObserver(void) {
         [[NSNotificationCenter defaultCenter] addObserverForName:un object:nil queue:nil usingBlock:^(NSNotification *n) { if (rbIsProjectUndo(n)) rangeNote(nil, NULL, nil); }];
     rb_log(@"wave observer installed for %@", *name);
 }
+// 2026-12-17: the silent file is made here on first run (2 h stereo ALAC, 48 kHz; ~6 s of work, ~3 MB): written to a temp
+// file and moved into place, on a background queue at launch; a Show that comes first waits for it.
+static dispatch_queue_t gSilQ;
+static NSString *silenceFile(void) { return [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/RoleBus/BusSilence.m4a"]; }
+static void rb_makeSilence(void) {
+    NSString *p = silenceFile(); NSFileManager *fm = [NSFileManager defaultManager];
+    if ([fm fileExistsAtPath:p]) return;
+    [fm createDirectoryAtPath:[p stringByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *tmp = [[p stringByDeletingLastPathComponent] stringByAppendingPathComponent:@".BusSilence-making.m4a"];
+    double t0 = CFAbsoluteTimeGetCurrent();
+    AudioStreamBasicDescription alac = {0}; alac.mSampleRate = 48000; alac.mFormatID = kAudioFormatAppleLossless; alac.mFormatFlags = kAppleLosslessFormatFlag_16BitSourceData; alac.mFramesPerPacket = 4096; alac.mChannelsPerFrame = 2;
+    AudioStreamBasicDescription pcm = {0}; pcm.mSampleRate = 48000; pcm.mFormatID = kAudioFormatLinearPCM; pcm.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked; pcm.mBitsPerChannel = 16; pcm.mChannelsPerFrame = 2; pcm.mBytesPerFrame = 4; pcm.mFramesPerPacket = 1; pcm.mBytesPerPacket = 4;
+    ExtAudioFileRef f = NULL;
+    OSStatus e = ExtAudioFileCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:tmp], kAudioFileM4AType, &alac, NULL, kAudioFileFlags_EraseFile, &f);
+    if (!e) e = ExtAudioFileSetProperty(f, kExtAudioFileProperty_ClientDataFormat, sizeof pcm, &pcm);
+    const UInt32 chunk = 48000 * 10; void *buf = calloc(chunk, 4);
+    for (int i = 0; !e && i < 720; i++) { AudioBufferList bl; bl.mNumberBuffers = 1; bl.mBuffers[0].mNumberChannels = 2; bl.mBuffers[0].mDataByteSize = chunk * 4; bl.mBuffers[0].mData = buf; e = ExtAudioFileWrite(f, chunk, &bl); }
+    free(buf); if (f) ExtAudioFileDispose(f);
+    if (e || ![fm moveItemAtPath:tmp toPath:p error:nil]) { [fm removeItemAtPath:tmp error:nil]; rb_log(@"silent file: could not make it (status %d)", (int)e); return; }
+    rb_log(@"silent file made in %.1f s: %@", CFAbsoluteTimeGetCurrent() - t0, p);
+}
 static NSString *silencePath(void) {
-    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/RoleBus/BusSilence.m4a"];
-    return [[NSFileManager defaultManager] fileExistsAtPath:p] ? p : nil;
+    NSString *p = silenceFile(); NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm fileExistsAtPath:p] && gSilQ) dispatch_sync(gSilQ, ^{ rb_makeSilence(); });
+    return [fm fileExistsAtPath:p] ? p : nil;
 }
 static const char *kAnchorSel = "actionAnchorItem:withAnchorInLocalTime:atTime:inContainer:inContainerAnchorLane:error:";
 
@@ -1849,6 +1922,13 @@ static id rb_exPre(id ex) {
 }
 static void rb_boot(void) {
     static BOOL booted; if (booted) return;
+    // 2026-12-17: only one copy may run (e.g. the standalone plugin AND the copy built with SpliceKit). Process-wide marker:
+    // the first copy to boot wins, a later copy logs and stays off (no hooks, no menu).
+    { Dl_info di; const char *me = dladdr((const void *)&rb_boot, &di) && di.dli_fname ? di.dli_fname : "?";
+      const char *other = getenv("ROLEBUS_LOADED_FROM");
+      if (other && strcmp(other, me) != 0) { booted = YES; rb_log(@"another copy is already running (%s); this copy (%s) stays off", other, me); return; }
+      setenv("ROLEBUS_LOADED_FROM", me, 1); }
+    if (!gSilQ) { gSilQ = dispatch_queue_create("rb.silence", DISPATCH_QUEUE_SERIAL); dispatch_async(gSilQ, ^{ rb_makeSilence(); }); }
     { static BOOL exInst; if (!exInst) { exInst = YES; gRBPrevExPre = objc_setExceptionPreprocessor(rb_exPre); } }      // set only after the hooks are in: an early return (Flexo not ready) lets SpliceKitPlugin_init retry
     { id e = [[NSUserDefaults standardUserDefaults] objectForKey:@"RBEnabled"]; gEnabled = e ? [e boolValue] : YES; }   // "Role Bus Enabled" menu item
     gWave = YES;       // role mix clips draw their role waveform (was set by hand after every load)
