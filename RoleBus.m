@@ -12,7 +12,7 @@
 //
 // Control (class methods on FFAnchoredSequenceAudioSource): rb_show, rb_hide, rb_toggle, rb_status,
 //   rb_setEnabled:(BOOL), rb_setMeter:(BOOL), rb_setLogAll:(BOOL).  Menu: View > Role Busses (ctrl-opt-B).
-// Log: /tmp/rb.log
+// Log: ~/Library/Logs/RolesBasedMixer/rb.log
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKit.h>
 #import <CoreMedia/CoreMedia.h>
@@ -20,9 +20,13 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <objc/objc-exception.h>
+#import <os/lock.h>
 #include <dlfcn.h>
 #include <execinfo.h>
+#include <fcntl.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 // 2026-12-17: class names get a suffix even when the build passes no -D renames (e.g. a plain clang build inside SpliceKit's
 // Plugins folder), so this copy never shares ObjC class names with another installed copy (tools/install.sh uses _rel).
@@ -91,6 +95,16 @@ static BOOL gOwnEdit;
 static BOOL gEnabled = YES, gLogAll, gMeterOn; static int gRBXFlags;   // bit1 no lane, 2 no mixer, 4 no menu, 8 no module hooks, 16 no button, 32 no timer, 64 no workspace hooks
 static int gBuildCount; static double gWinStart; static BOOL gBuildSkipLogged; static __thread int tBuildDepth;      // v535
 
+static NSString *rb_logDir(void) {
+    static NSString *dir; static dispatch_once_t once;
+    dispatch_once(&once, ^{ dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Logs/RolesBasedMixer"]; });
+    return dir;
+}
+static NSString *rb_logPath(void) {
+    static NSString *path; static dispatch_once_t once;
+    dispatch_once(&once, ^{ path = [rb_logDir() stringByAppendingPathComponent:@"rb.log"]; });
+    return path;
+}
 static void rb_log(NSString *fmt, ...) {
     va_list ap; va_start(ap, fmt);
     NSString *s = [[NSString alloc] initWithFormat:fmt arguments:ap];
@@ -98,7 +112,34 @@ static void rb_log(NSString *fmt, ...) {
     s = [NSString stringWithFormat:@"%.3f %@\n", CFAbsoluteTimeGetCurrent(), s];
     static dispatch_queue_t q; static dispatch_once_t once;
     dispatch_once(&once, ^{ q = dispatch_queue_create("rb.log", DISPATCH_QUEUE_SERIAL); });
-    dispatch_async(q, ^{ FILE *f = fopen("/tmp/rb.log", "a"); if (f) { fputs(s.UTF8String, f); fclose(f); } });
+    dispatch_async(q, ^{
+        NSString *dir = rb_logDir(), *path = rb_logPath();
+        const char *dirC = dir.fileSystemRepresentation, *pathC = path.fileSystemRepresentation;
+        if (!dirC || !pathC) return;
+        struct stat dst;
+        if (lstat(dirC, &dst) != 0) {
+            NSError *err = nil;
+            [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:@{ NSFilePosixPermissions: @0700 } error:&err];
+            if (lstat(dirC, &dst) != 0) return;
+            chmod(dirC, 0700);
+        }
+        if (!S_ISDIR(dst.st_mode)) return;
+        int fd = open(pathC, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0600);
+        if (fd < 0) return;
+        struct stat st;
+        if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
+            const char *buf = s.UTF8String;
+            if (buf) {
+                size_t len = strlen(buf);
+                while (len > 0) {
+                    ssize_t w = write(fd, buf, len);
+                    if (w <= 0) break;
+                    buf += w; len -= (size_t)w;
+                }
+            }
+        }
+        close(fd);
+    });
 }
 
 #define SEL_(x) sel_registerName(x)
@@ -492,16 +533,33 @@ static NSString *seqNameOf(id obj);
 // v494: the EXPORT renders a COPY of the project whose mix clips are not always recognised (roles/media of the copy): with mixes SHOWN the engine then used the stale SAVED stacks for the sub/master buses
 // (measured 2026-11-21: Master -6 dB and a subrole -6 dB set after Show were missing from a full-mix export; with mixes hidden the export was right). The mix clips of the LIVE project (same
 // library id) are the truth: a snapshot taken on the main thread (poll, every model change) is used whenever the root being built has no recognised mix clip.
+static os_unfair_lock gLiveMixLock = OS_UNFAIR_LOCK_INIT;
 static NSArray *gLiveMix; static NSString *gLiveMixKey; static id gLiveRoot;
-static void rbRefreshLiveMix(void) { id root = msg0(activeSequence(), "primaryObject"); if (!root) { gLiveMix = nil; gLiveMixKey = nil; gLiveRoot = nil; return; } NSArray *c = findBusClips(root); gLiveMix = c.count ? c : nil; gLiveMixKey = gLiveMix ? seqKeyOf(root) : nil; gLiveRoot = gLiveMix ? root : nil; }
+static void rbRefreshLiveMix(void) {
+    id root = msg0(activeSequence(), "primaryObject");
+    NSArray *live = nil; NSString *k = nil; id lr = nil;
+    if (root) {
+        NSArray *c = findBusClips(root);
+        if (c.count) { live = c; k = seqKeyOf(root); lr = root; }
+    }
+    os_unfair_lock_lock(&gLiveMixLock);
+    gLiveMix = live; gLiveMixKey = k; gLiveRoot = lr;
+    os_unfair_lock_unlock(&gLiveMixLock);
+}
 // v502: measured 2026-11-21 (export with mixes shown, v501): the export copy DOES carry recognised mix clips, but their stacks are a snapshot that misses
 // level changes made through the plugin (faders / model write straight into the live clip's stack), so the v494 fallback ("copy has no mix clips") never ran.
 // Any root with the live project's key that is not the live root itself (= an export / share copy) now always uses the live mix clips.
 static __weak id gLastCopyLogged;
 static NSArray *rbEngineClips(id root) {
+    os_unfair_lock_lock(&gLiveMixLock);
     NSArray *live = gLiveMix; NSString *k = gLiveMixKey; id lr = gLiveRoot;
+    os_unfair_lock_unlock(&gLiveMixLock);
     if (live.count && k && root && root != lr && [seqKeyOf(root) isEqual:k]) {
-        if (gLastCopyLogged != root) { gLastCopyLogged = root; rb_log(@"engine: copy %p of the live project -> using %lu live mix clips", root, (unsigned long)live.count); }
+        os_unfair_lock_lock(&gLiveMixLock);
+        BOOL shouldLog = (gLastCopyLogged != root);
+        if (shouldLog) gLastCopyLogged = root;
+        os_unfair_lock_unlock(&gLiveMixLock);
+        if (shouldLog) rb_log(@"engine: copy %p of the live project -> using %lu live mix clips", root, (unsigned long)live.count);
         return live;
     }
     NSArray *c = findBusClips(root); if (c.count) return c;
@@ -1484,6 +1542,7 @@ static NSString *hideClips(NSArray *clips) {      // v278: also used for subsets
     @synchronized (gStore) { if (seqID) gStore[seqID] = entries; }
     // Remove the clips the way a user would (select + Delete): keeps the timeline view and undo consistent.
     NSUInteger left = clips.count;
+    BOOL prevOwn = gOwnEdit; NSSet *prevHideAllow = gHideAllow;
     @try {
         id tl = activeTimeline();
         // v338: remove through the model action (what Delete itself calls) so the visible selection is never touched; select + delete: stays as the fallback
@@ -1495,12 +1554,17 @@ static NSString *hideClips(NSArray *clips) {      // v278: also used for subsets
           if (allReal && rm.count) { rok = ((BOOL(*)(id,SEL,id,BOOL,int,id,NSError **))objc_msgSend)(seq, SEL_("actionRemoveEdits:replaceWithGap:removeOperation:rootItem:error:"), rm, NO, 0, root, &rerr); }
           NSArray *nowM = findBusClips(root); NSUInteger lm = 0; for (id c in clips) for (NSDictionary *d in nowM) if (d[@"clip"] == (([c isKindOfClass:[NSDictionary class]]) ? c[@"clip"] : c)) { lm++; break; }
           rb_log(@"hide: model removal ok=%d err=%@ left=%lu", rok, rerr, (unsigned long)lm);
-          if (lm) { gSelAllow++; ((void(*)(id,SEL,id))objc_msgSend)(tl, SEL_("setSelectedItems:"), [clips valueForKey:@"clip"]);
-        if ([tl respondsToSelector:SEL_("delete:")]) ((void(*)(id,SEL,id))objc_msgSend)(tl, SEL_("delete:"), nil);
-        else [NSApp sendAction:SEL_("delete:") to:nil from:nil]; gSelAllow--; } }
-        gOwnEdit = NO; gHideAllow = nil;
+          if (lm) {
+              gSelAllow++;
+              @try {
+                  ((void(*)(id,SEL,id))objc_msgSend)(tl, SEL_("setSelectedItems:"), [clips valueForKey:@"clip"]);
+                  if ([tl respondsToSelector:SEL_("delete:")]) ((void(*)(id,SEL,id))objc_msgSend)(tl, SEL_("delete:"), nil);
+                  else [NSApp sendAction:SEL_("delete:") to:nil from:nil];
+              } @finally { gSelAllow--; }
+          } }
         { NSArray *nowAll = findBusClips(root); left = 0; for (id c in clips) for (NSDictionary *d in nowAll) if (d == c || d[@"clip"] == (([c isKindOfClass:[NSDictionary class]]) ? c[@"clip"] : c)) { left++; break; } }
-    } @catch (id e) { gOwnEdit = NO; gHideAllow = nil; rb_log(@"hide exception %@", e); return [NSString stringWithFormat:@"exception %@", e]; }
+    } @catch (id e) { rb_log(@"hide exception %@", e); return [NSString stringWithFormat:@"exception %@", e]; }
+    @finally { gOwnEdit = prevOwn; gHideAllow = prevHideAllow; }
     rb_log(@"hide: %lu clips, %lu left after delete", (unsigned long)clips.count, (unsigned long)left);
     if (left) return @"busses saved, but the bus clips could not be removed";
     return [NSString stringWithFormat:@"hidden: %lu busses saved", (unsigned long)entries.count];
@@ -1881,6 +1945,10 @@ static void rbw_pollLog(id s, SEL c, BOOL on) { gPollLog = on; }
 #include "RoleBusSingle.m"
 #include "RoleBusBypass.m"
 #include "RoleBusDup.m"
+#include "RoleBusDrop.m"
+#include "RoleBusOverlay.m"
+#include "RoleBusGraphGuard.m"
+#include "RoleBusHover.m"
 
 // gWantMeters: true while a view that shows meters is on screen (mixer pane, a Roles-index accessory, a role lane) -> engine builds a child per audio role
 static void rb_restoreMixerSoon(void) {     // restore the mixer pane the way the user left it (NSUserDefaults RBMixerWanted, default ON)
@@ -1888,7 +1956,7 @@ static void rb_restoreMixerSoon(void) {     // restore the mixer pane the way th
     id w = [[NSUserDefaults standardUserDefaults] objectForKey:@"RBMixerWanted"]; if (w && ![w boolValue]) return;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (gEnabled) @try { [[RBMixerCtl shared] setMixerOn:YES]; rb_log(@"mixer pane restored"); } @catch (id e) {} });
 }
-static void rb_sweepWhileOff(void); static void rb_restoreOnOpen(void);
+static void rb_restoreOnOpen(void);
 static void rb_startWantPoll(void) {
     static NSTimer *t; if (t) return;
     t = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *tm) {
@@ -1900,7 +1968,7 @@ static void rb_startWantPoll(void) {
             static BOOL idleWas; BOOL idle = gEnabled && rb_idleHere(); if (idle != idleWas) { idleWas = idle; rb_log(@"poll: %@", idle ? @"idle (Native Mix project or inside a compound clip)" : @"active again"); }
             if (gEnabled && !idle) { id r0 = rbm_root(); if (r0) (void)seqKeyOf(r0); rbRefreshLiveMix();
 #define RBT(call) { double t0_ = CACurrentMediaTime(); call; if (gPollLog) { double d_ = (CACurrentMediaTime() - t0_) * 1000; gPollAcc[gPollIdx] += d_; if (d_ > gPollMax[gPollIdx]) gPollMax[gPollIdx] = d_; } gPollIdx++; }
-                gPollIdx = 0; rbdup_poll(); RBT(rbrg_healIfNeeded()) RBT(rb_restoreOnOpen()) RBT(rbo_subLanePoll()) RBT(rbrm_reconcile()) RBT(rbsm_reconcile()) RBT(rbg_pollMixes()) RBT(rbl_poll()) RBT(rbc_paintCurves()) RBT(rbst_poll()) rbsw_poll(); gPollN++; } else if (!gEnabled) rb_sweepWhileOff(); rbmn_syncButton(); rbg_lateInstall();   // v162: notices a changed start timecode
+                gPollIdx = 0; rbdup_poll(); RBT(rbrg_healIfNeeded()) RBT(rb_restoreOnOpen()) RBT(rbo_subLanePoll()) RBT(rbrm_reconcile()) RBT(rbsm_reconcile()) RBT(rbg_pollMixes()) RBT(rbl_poll()) RBT(rbc_paintCurves()) RBT(rbst_poll()) rbsw_poll(); gPollN++; } rbmn_syncButton(); rbg_lateInstall();   // v162: notices a changed start timecode
         } @catch (id e) {}
     }];
 }
@@ -1908,7 +1976,7 @@ static void rb_boot(void);
 // Entry for SpliceKit's plugin loader. The constructor below boots as soon as the dylib is mapped (hand-loaded test builds only call dlopen); rb_boot runs once whichever comes first.
 __attribute__((visibility("default"))) void SpliceKitPlugin_init(void *api) { rb_boot(); }
 __attribute__((constructor)) static void rb_init(void) { rb_boot(); }
-// v628 (2026-11-28): log thrown Objective-C exceptions (name, reason, top of stack) to /tmp/rb.log, at most 50 per session.
+// v628 (2026-11-28): log thrown Objective-C exceptions (name, reason, top of stack) to ~/Library/Logs/RolesBasedMixer/rb.log, at most 50 per session.
 // FCP aborts on some caught exceptions (FFApplicationHandleExceptionThatShouldNotBeIgnored) without saying why; this records it.
 static objc_exception_preprocessor gRBPrevExPre; static int gRBExLogged;
 static id rb_exPre(id ex) {
@@ -1943,13 +2011,18 @@ static void rb_boot(void) {
     if (mr) { gOrigRefsExist = (BOOL(*)(id,SEL,id,id))method_getImplementation(mr); method_setImplementation(mr, (IMP)rb_refsExist); rb_log(@"media hook installed (%s)", method_getTypeEncoding(mr)); }
     else rb_log(@"media hook NOT installed: the trash alert can appear on Hide");
     Class meta = object_getClass(c);
+#ifdef ROLEBUS_TEST_ACCESSORS
     installTestAccessors(meta);
+#endif
     rbm_install(meta);
     int rbxFlags = 0; if ([[NSUserDefaults standardUserDefaults] boolForKey:@"RBAllowTestFlags"]) { NSString *fs = [NSString stringWithContentsOfFile:@"/tmp/rbx.flags" encoding:NSUTF8StringEncoding error:nil]; rbxFlags = fs.intValue; }   // test flags only when explicitly allowed
     gRBXFlags = rbxFlags; rb_log(@"install flags=%d", rbxFlags);
     if (!(rbxFlags & 1)) rbl2_install(meta);
     if (!(rbxFlags & 2)) rbx_install(meta);
     rbs_install(meta); rbf_install(meta); rbn_install(meta); rbq_install(meta); rbw_install(meta);
+    rbrm_register(meta); rbo_installSub(meta); rbo_installTestHelpers(meta); rbsm_register(meta); rbl_register(meta); rbc_register(meta); rbmn_register(meta); rbui_register(meta); rbby_register(meta); rbst_register(meta); rbrg_register(meta); rbrg_install(); rbg_install(meta); rbtint_install(); rbo_install(meta); rbdup_install(meta); rbn_register(meta);
+    rbov_installC(); gg_install();
+#ifdef ROLEBUS_TEST_ACCESSORS
     class_replaceMethod(meta, SEL_("rb_s_roles"), (IMP)c_roles, "@@:");
     class_replaceMethod(meta, SEL_("rb_s_items:sub:"), (IMP)c_subItems, "@@:@i");
     class_replaceMethod(meta, SEL_("rb_s_fxids:"), (IMP)c_fxids, "@@:@");
@@ -1959,7 +2032,6 @@ static void rb_boot(void) {
     class_replaceMethod(meta, SEL_("rb_c_show"), (IMP)c_show, "@@:");
     class_replaceMethod(meta, SEL_("rb_c_hide"), (IMP)c_hide, "@@:");
     class_replaceMethod(meta, SEL_("rb_c_status"), (IMP)c_status, "@@:");
-    rbrm_register(meta); rbo_installSub(meta); rbo_installTestHelpers(meta); rbsm_register(meta); rbl_register(meta); rbc_register(meta); rbmn_register(meta); rbui_register(meta); rbby_register(meta); rbst_register(meta); rbrg_register(meta); rbrg_install(); rbg_install(meta); rbtint_install(); rbo_install(meta); rbdup_install(meta); rbn_register(meta);
     class_replaceMethod(meta, SEL_("rb_show"), (IMP)c_show, "@@:");
     class_replaceMethod(meta, SEL_("rb_hide"), (IMP)c_hide, "@@:");
     class_replaceMethod(meta, SEL_("rb_toggle"), (IMP)c_toggle, "@@:");
@@ -1973,14 +2045,18 @@ static void rb_boot(void) {
     class_replaceMethod(meta, SEL_("rb_setMasterBus:"), (IMP)c_setMasterBus, "v@:B");
     class_replaceMethod(meta, SEL_("rb_setAllMeters:"), (IMP)c_setAllMeters, "v@:B");
     class_replaceMethod(meta, SEL_("rb_setIgnoreStacks:"), (IMP)c_setIgnoreStacks, "v@:B");
+    rbd_registerTestAccessors(meta); ov_registerTestAccessors(meta); gg_registerTestAccessors(meta); rbh_registerTestAccessors(meta); rbst_registerTestAccessors(meta); rbsw_registerTestAccessors(meta);
+#endif
     gOrigAdjust = (void *(*)(id, SEL, id))method_getImplementation(ma);
     method_setImplementation(ma, (IMP)rb_adjust);
     Method mw = class_getInstanceMethod(c, SEL_("newStreamForRenderWithOptions:"));
     if (mw) { gOrigRender = (void *(*)(id, SEL, id))method_getImplementation(mw); method_setImplementation(mw, (IMP)rb_render); }
     Method mpw = class_getInstanceMethod(objc_getClass("FFAudioWaveformGenerator"), SEL_("peaksDataForSkimmable:synchronously:hiRes:isFullyValid:"));
     if (mpw && !gOrigPkWhole) { gOrigPkWhole = (id(*)(id,SEL,id,BOOL,BOOL,BOOL *))method_getImplementation(mpw); method_setImplementation(mpw, (IMP)rb_pkWhole); }
+#ifdef ROLEBUS_TEST_ACCESSORS
     class_replaceMethod(meta, SEL_("rb_setWave:"), (IMP)c_setWave, "v@:B");
     class_replaceMethod(meta, SEL_("rb_refreshWave"), (IMP)c_refreshWave, "v@:");
+#endif
     Method mm = class_getInstanceMethod(objc_getClass("FFAnchoredCollection"), SEL_("audioMD5:"));
     if (mm) { gOrigMD5 = (RBMD5(*)(id,SEL,int))method_getImplementation(mm); method_setImplementation(mm, (IMP)rb_audioMD5); }
     gOrigNew = (void *(*)(id, SEL, void *, id))method_getImplementation(mn);
@@ -1989,7 +2065,3 @@ static void rb_boot(void) {
     booted = YES;
     rb_log(@"RoleBus loaded: hooks installed, mix class %@", gMixClass);
 }
-#include "RoleBusDrop.m"
-#include "RoleBusOverlay.m"
-#include "RoleBusGraphGuard.m"
-#include "RoleBusHover.m"

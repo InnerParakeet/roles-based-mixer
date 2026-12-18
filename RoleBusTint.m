@@ -105,13 +105,17 @@ static IMP gO_showWC1, gO_showWC2;
 static void rbw_after(id fx) { if (!gEnabled || !fx) return; rbw_tintForEffect(fx); rbw_focusForEffect(fx); dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ rbw_tintForEffect(fx); rbw_focusForEffect(fx); }); }
 static void rbw_show1(id self, SEL c, id fx, id ctx) { ((void(*)(id,SEL,id,id))gO_showWC1)(self, c, fx, ctx); rbw_after(fx); }
 static id rbw_show2(id self, SEL c, id fx, id ctx, BOOL g) { id r = ((id(*)(id,SEL,id,id,BOOL))gO_showWC2)(self, c, fx, ctx, g); rbw_after(fx); return r; }
+#ifdef ROLEBUS_TEST_ACCESSORS
 static NSString *rbtint_all(id s, SEL c) { return RBM_ON_MAIN(({ int n = 0; for (NSWindow *w in [NSApp windows]) if ([NSStringFromClass([w class]) hasPrefix:@"FFAudioEffectEditorWindow"]) { id wc = w.windowController; id fx = wc ? msg0(wc, "effect") : nil; if (fx) { rbw_tintForEffect(fx); n++; } } [NSString stringWithFormat:@"%d windows", n]; })); }
 static NSString *rbtint_shot(id s, SEL c, NSString *path) { return RBM_ON_MAIN(({ NSString *r = @"no effect window"; typedef CGImageRef (*F)(CGRect, uint32_t, uint32_t, uint32_t); F fn = (F)dlsym(RTLD_DEFAULT, "CGWindowListCreateImage"); int i = 0;
     for (NSWindow *w in [NSApp windows]) if ([NSStringFromClass([w class]) hasPrefix:@"FFAudioEffectEditorWindow"] && w.visible && fn) { NSView *fv = w.contentView.superview; NSBitmapImageRep *rep = [fv bitmapImageRepForCachingDisplayInRect:fv.bounds]; [fv cacheDisplayInRect:fv.bounds toBitmapImageRep:rep]; NSString *pp = [NSString stringWithFormat:@"%@-%d.png", [path stringByDeletingPathExtension], i++]; [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:pp atomically:YES]; r = [NSString stringWithFormat:@"%d shot(s) %@", i, pp]; }
     r; })); }
+#endif
 static void rbtint_install(void) {
+#ifdef ROLEBUS_TEST_ACCESSORS
     class_replaceMethod(object_getClass(objc_getClass("FFAnchoredSequenceAudioSource")), SEL_("rb_w_shot:"), (IMP)rbtint_shot, "@@:@");
     class_replaceMethod(object_getClass(objc_getClass("FFAnchoredSequenceAudioSource")), SEL_("rb_w_retint"), (IMP)rbtint_all, "@@:");
+#endif
     Class mc = object_getClass(objc_getClass("FFAudioEffectEditorWindowController")); if (!mc) return;
     Method a = class_getInstanceMethod(mc, SEL_("showWindowControllerForEffect:context:")), b = class_getInstanceMethod(mc, SEL_("showWindowControllerForEffectDelegate:context:preferGeneric:"));
     if (a && !gO_showWC1) { gO_showWC1 = method_getImplementation(a); method_setImplementation(a, (IMP)rbw_show1); }

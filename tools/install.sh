@@ -19,13 +19,17 @@ if pgrep -x "Final Cut Pro" >/dev/null && [ -e "$DEST/RoleBus.dylib" ]; then
   echo "REFUSED: Final Cut Pro is running and RoleBus.dylib is already installed (it may be mapped). Quit FCP, then run tools/install.sh again (replacing a loaded dylib crashes FCP)."; exit 2
 fi
 mkdir -p "$DEST"
-rm -f "$DEST/RoleBus.dylib"   # new inode: copying over the old file keeps the kernel's cached code signature -> "Code Signature Invalid" crash
-cp build/release/RoleBus.dylib "$DEST/RoleBus.dylib"
+# Atomic replacement with a fresh inode: avoids keeping the kernel's cached code signature ("Code Signature Invalid") and never leaves a missing or half-written dylib if interrupted.
+TMP_DYLIB="$(mktemp "$DEST/.RoleBus.dylib.XXXXXX")"
+trap 'rm -f "$TMP_DYLIB"' EXIT
+cp build/release/RoleBus.dylib "$TMP_DYLIB"
+mv -f "$TMP_DYLIB" "$DEST/RoleBus.dylib"
+trap - EXIT
 cp plugin-release.json "$DEST/plugin.json"
 cp README.md "$DEST/README.md"
 rm -rf "$DEST/manual"; [ -d manual ] && cp -R manual "$DEST/manual"
 echo "installed in $DEST"
 echo
-echo "Switch off:   Splices > Role Bus > untick 'Role Bus Enabled' (persists)"
+echo "Switch off:   Splices > Roles Based Mixer > untick 'Roles Based Mixer Enabled' (persists)"
 echo "              or quit FCP and move the folder to ~/Library/Application Support/SpliceKit/plugins-disabled/"
 echo "Uninstall:    quit Final Cut Pro, then: rm -rf \"$DEST\""

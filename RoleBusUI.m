@@ -41,7 +41,7 @@ static BOOL gUIForceHC;      // v555: set by Show itself (the mixes-on cache can
 static BOOL gUICompReload = NO;      /* the anchor-keeping reload made the storyline audio blink; the animated ride does it now. rb_u_compReload:YES brings the reload back */
 static void rbui_compReloadSoon(void) { if (!gUICompReload) return; static int gen; int my = ++gen; dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (my != gen || !gEnabled) return; @try { rbui_reloadKeepingAnchor(nil); } @catch (id e) {} }); }
 static NSString *gUILastSig; static int gUIDebounce; static double gUIDelay = 0.4; static NSSet *gUIHidden;      // items currently left out of the view (identity set)
-static BOOL gUIRideOK = YES; static int gUIMode = 3; static BOOL gUIAnimated = YES; static int gUIAnimN, gUIFullN;      // 0 reloadData, 1 queued animated reload, 2 reloadDataPreservingState
+static BOOL gUIRideOK = YES; static NSString *gUIRideFailKey; static double gUIRideFailAt; static int gUIMode = 3; static BOOL gUIAnimated = YES; static int gUIAnimN, gUIFullN;      // 0 reloadData, 1 queued animated reload, 2 reloadDataPreservingState
 static BOOL gUINdMix = YES; static NSSet *rbui_computeHidden(id root);
 static BOOL gUISeedHC = YES;
 static void rbui_setHideClips(BOOL on) {
@@ -118,6 +118,22 @@ static NSSet *rbui_computeHidden(id root) {
 }
 // ONE change, FCP's own path: items that leave / enter the view are queued exactly like FCP's change log does (queueDeleted/InsertedObjectsForReload:ofType:TLKItemObjectType) and reloadPendingChangesWithAnimation:YES
 // (what FCP itself calls from _storyPresentationChanged:) animates them together with the lane move; scroll position / anchor are kept by FCP. No reloadData unless there is no earlier state to diff.
+static int gUILastHC = -1;
+static BOOL rbui_applyFilter(NSString *why);
+static void rbui_onEnabledChanged(BOOL on) {
+    gUILastSig = nil; gUIHidden = nil; gUILastHC = -1; gUIRideFailKey = nil; gUIRideFailAt = 0;
+    void (^refresh)(void) = ^{
+        if (!on) {
+            @try { rbui_reloadKeepingAnchor(nil); }
+            @catch (id e) {
+                @try { NSView *tv = rbl2_tv(); if ([tv respondsToSelector:SEL_("reloadData")]) ((void(*)(id,SEL))objc_msgSend)(tv, SEL_("reloadData")); } @catch (id e2) {}
+            }
+        } else {
+            @try { if (!rbui_applyFilter(@"enable")) rbui_reloadKeepingAnchor(nil); } @catch (id e) {}
+        }
+    };
+    if ([NSThread isMainThread]) refresh(); else dispatch_async(dispatch_get_main_queue(), refresh);
+}
 static BOOL rbui_applyFilter(NSString *why) {
     if (!gEnabled || gUIHold > 0 || gRBNBusy || gODTx || rb_idleHere()) return NO; id root = rbm_root(); if (!root) return NO;      // 2026-12-05: no filter reloads while Convert to Native Mix runs
     NSArray *mixes = findBusClips(root); if (!mixes.count) { gUILastSig = nil; gUIHidden = nil; return NO; }
@@ -125,13 +141,16 @@ static BOOL rbui_applyFilter(NSString *why) {
     NSString *sig = [NSString stringWithFormat:@"%@|%@|%lu|%ld", seqKeyOf(root), exp, (unsigned long)mixes.count, gUIVer];
     if ([sig isEqual:gUILastSig]) return NO;
     BOOL first = (gUILastSig == nil || gUIHidden == nil); NSSet *oldH = gUIHidden; NSString *oldSig = gUILastSig; gUILastSig = sig; NSSet *newH = rbui_computeHidden(root); gUIHidden = newH;
-    if (gUIMode == 3 && !first && gUIRideOK) {      // FCP's own animated reload does the work: trigger it the way FCP's lane changes do (_storyPresentationChanged: -> _reloadTimelineViewWithChangeLog:); rbui_hookLog queues our items into it
+    NSString *seqKey = seqKeyOf(root);
+    double nowt = CACurrentMediaTime();
+    BOOL rideAllowed = gUIRideOK && (!gUIRideFailKey || ![gUIRideFailKey isEqual:seqKey] || (nowt - gUIRideFailAt) >= 30.0);
+    if (gUIMode == 3 && !first && rideAllowed) {      // FCP's own animated reload does the work: trigger it the way FCP's lane changes do (_storyPresentationChanged: -> _reloadTimelineViewWithChangeLog:); rbui_hookLog queues our items into it
         double t0 = CACurrentMediaTime(); gUILastSig = oldSig; gUIHidden = oldH; BOOL ok = NO;
         @try { id tl = activeTimeline(); ((void(*)(id,SEL,id))objc_msgSend)(tl, SEL_("_storyPresentationChanged:"), [NSNotification notificationWithName:@"RoleBusFilterChanged" object:nil]); ok = [gUILastSig isEqual:sig]; } @catch (id e) { rb_log(@"filter: story trigger exception %@", e); }
-        if (ok) { rb_log(@"filter: rode FCP's animated reload (%@) %.0f ms", why, (CACurrentMediaTime() - t0) * 1000); return YES; }
-        rb_log(@"filter: ride did not take (%@), anchored full reload", why); gUILastSig = sig; gUIHidden = newH; gUIRideOK = NO; }
+        if (ok) { gUIRideFailKey = nil; gUIRideFailAt = 0; rb_log(@"filter: rode FCP's animated reload (%@) %.0f ms", why, (CACurrentMediaTime() - t0) * 1000); return YES; }
+        rb_log(@"filter: ride did not take (%@), anchored full reload (temporary cooldown)", why); gUILastSig = sig; gUIHidden = newH; gUIRideFailKey = seqKey; gUIRideFailAt = nowt; }
     if (gUIMode == 3 && !first) { NSMutableSet *lv = [newH mutableCopy]; [lv minusSet:oldH]; double t0 = CACurrentMediaTime(); rbui_reloadKeepingAnchor(lv); gUIFullN++; rb_log(@"filter: reload keeping the scroll anchor (%@) %.0f ms: %@", why, (CACurrentMediaTime() - t0) * 1000, sig); return YES; }
-    if (first || gUIMode == 0) { gUIFullN++; rbui_reloadTimeline(); rb_log(@"filter: full reload (%@, first=%d): %@", why, first, sig); return YES; }
+    if (first || gUIMode == 0) { gUIFullN++; rbui_reloadTimeline(); gUIRideFailKey = nil; gUIRideFailAt = 0; rb_log(@"filter: full reload (%@, first=%d): %@", why, first, sig); return YES; }
     if (gUIMode == 2) { NSView *tv0 = rbl2_tv(); NSMutableSet *chg = [newH mutableCopy]; [chg unionSet:oldH]; if (!chg.count) { rb_log(@"filter: nothing enters or leaves the view (%@): no reload", why); return YES; }
         rbui_rlInstall(); double t0 = CACurrentMediaTime(); if ([tv0 respondsToSelector:SEL_("reloadDataPreservingState")]) { ((void(*)(id,SEL))objc_msgSend)(tv0, SEL_("reloadDataPreservingState")); gUIFullN++; } else rbui_reloadTimeline();
         rb_log(@"filter: reloadDataPreservingState (%@) %.0f ms: %@", why, (CACurrentMediaTime() - t0) * 1000, sig); return YES; }
@@ -207,7 +226,7 @@ static NSString *rbui_pSpeed(id s, SEL c, int which, BOOL on) {      // 2026-12-
     return [NSString stringWithFormat:@"prerole=%d (hits %d, miss %d) seedHC=%d ndMix=%d fullReloads=%d", !gPreRoleOff, gPreRoleHits, gPreRoleMiss, gUISeedHC, gUINdMix, gUIFullN]; }
 static NSString *rbui_pFade(id s, SEL c, BOOL on) { gUIFadeMixes = on; return on ? @"fade on" : @"fade off"; }
 static NSString *rbui_pFadeAll(id s, SEL c, BOOL all) { gUIFadeSubOnly = !all; return all ? @"fade all mixes" : @"fade sub mixes only"; }
-static int gUILastHC = -1; static void rbui_hcSeen(void) { gUILastHC = rbmn_hideCompsOn() ? 1 : 0; }      // the Hide Clips state the view was last drawn with
+static void rbui_hcSeen(void) { gUILastHC = rbmn_hideCompsOn() ? 1 : 0; }      // the Hide Clips state the view was last drawn with
 static void rbui_hookLog(id self, SEL c, id log) {
     // 2026-12-05 crash fix: while Convert to Native Mix rebuilds a copy (mix clips removed, everything moved into compounds),
     // add nothing of ours to Final Cut's redraw: it draws its own change log only.
@@ -356,14 +375,24 @@ static NSString *rbui_pSplit(id s, SEL c, NSString *mainUID, BOOL on) { return R
         if (on) ((void(*)(id,SEL,BOOL,id))objc_msgSend)(mgr, SEL_("setArrangedState:forOrganizedLane:"), YES, L); ((void(*)(id,SEL,BOOL,id))objc_msgSend)(mgr, SEL_("setShowsComponents:forOrganizedLane:"), on, L); r = on ? @"split on" : @"split off"; }
     r; })); }
 static NSString *rbui_pSetSY(id s, SEL c, double y) { return RBM_ON_MAIN(({ NSScrollView *sv = rbl2_tv().enclosingScrollView; NSString *r = @"no sv"; if (sv && isfinite(y)) { NSClipView *cv = sv.contentView; NSPoint p = cv.bounds.origin; p.y = y; [cv scrollToPoint:p]; [sv reflectScrolledClipView:cv]; r = [NSString stringWithFormat:@"sy=%.1f docFrameY=%.1f", cv.bounds.origin.y, ((NSView *)sv.documentView).frame.origin.y]; } r; })); }
+#ifdef ROLEBUS_TEST_ACCESSORS
+static NSString *rbui_pND(id s, SEL c, int mode);
+#endif
 static void rbui_register(Class meta) {
-    rbui_installLaneHooks(); rbui_installLog(); rbui_rlInstall(); class_replaceMethod(meta, SEL_("rb_u_fade:"), (IMP)rbui_pFade, "@@:B"); class_replaceMethod(meta, SEL_("rb_u_speed:on:"), (IMP)rbui_pSpeed, "@@:iB"); class_replaceMethod(meta, SEL_("rb_u_fadeAll:"), (IMP)rbui_pFadeAll, "@@:B"); class_replaceMethod(meta, SEL_("rb_u_sample:"), (IMP)rbui_pSample, "@@:d"); class_replaceMethod(meta, SEL_("rb_u_story"), (IMP)rbui_pStory, "@@:"); class_replaceMethod(meta, SEL_("rb_u_split:on:"), (IMP)rbui_pSplit, "@@:@B"); class_replaceMethod(meta, SEL_("rb_u_setsy:"), (IMP)rbui_pSetSY, "@@:d"); class_replaceMethod(meta, SEL_("rb_u_scroll"), (IMP)rbui_pScroll, "@@:"); class_replaceMethod(meta, SEL_("rb_u_dbg:"), (IMP)rbui_pDbg, "@@:B"); class_replaceMethod(meta, SEL_("rb_u_anim:"), (IMP)rbui_pAnim, "@@:i"); class_replaceMethod(meta, SEL_("rb_u_delay:"), (IMP)rbui_pDelay, "@@:d");
+    rbui_installLaneHooks(); rbui_installLog(); rbui_rlInstall();
+#ifdef ROLEBUS_TEST_ACCESSORS
+    class_replaceMethod(meta, SEL_("rb_u_fade:"), (IMP)rbui_pFade, "@@:B"); class_replaceMethod(meta, SEL_("rb_u_speed:on:"), (IMP)rbui_pSpeed, "@@:iB"); class_replaceMethod(meta, SEL_("rb_u_fadeAll:"), (IMP)rbui_pFadeAll, "@@:B"); class_replaceMethod(meta, SEL_("rb_u_sample:"), (IMP)rbui_pSample, "@@:d"); class_replaceMethod(meta, SEL_("rb_u_story"), (IMP)rbui_pStory, "@@:"); class_replaceMethod(meta, SEL_("rb_u_split:on:"), (IMP)rbui_pSplit, "@@:@B"); class_replaceMethod(meta, SEL_("rb_u_setsy:"), (IMP)rbui_pSetSY, "@@:d"); class_replaceMethod(meta, SEL_("rb_u_scroll"), (IMP)rbui_pScroll, "@@:"); class_replaceMethod(meta, SEL_("rb_u_dbg:"), (IMP)rbui_pDbg, "@@:B"); class_replaceMethod(meta, SEL_("rb_u_anim:"), (IMP)rbui_pAnim, "@@:i"); class_replaceMethod(meta, SEL_("rb_u_delay:"), (IMP)rbui_pDelay, "@@:d");
     class_replaceMethod(meta, SEL_("rb_u_odPaintNow:"), (IMP)rbod_pPaintNow, "@@:B"); class_replaceMethod(meta, SEL_("rb_u_odPaint:"), (IMP)rbod_pPaint, "@@:B"); class_replaceMethod(meta, SEL_("rb_u_odFull:"), (IMP)rbod_pFull, "@@:B"); class_replaceMethod(meta, SEL_("rb_u_oneDraw:"), (IMP)rbod_pOn, "@@:B"); class_replaceMethod(meta, SEL_("rb_u_reloadStat"), (IMP)rbui_pRlStat, "@@:"); class_replaceMethod(meta, SEL_("rb_u_reloadReset"), (IMP)rbui_pRlReset, "@@:");
     class_replaceMethod(meta, SEL_("rb_u_status"), (IMP)rbui_pStatus, "@@:"); class_replaceMethod(meta, SEL_("rb_u_compReload:"), (IMP)rbui_pCompReload, "@@:B"); class_replaceMethod(meta, SEL_("rb_u_hideClips:on:"), (IMP)rbui_pHide, "@@:@B"); class_replaceMethod(meta, SEL_("rb_u_toggleSub:uid:"), (IMP)rbui_pSub, "@@:@@");
     class_replaceMethod(meta, SEL_("rb_u_filterStat"), (IMP)rbui_pFilterStat, "@@:"); class_replaceMethod(meta, SEL_("rb_u_showSubs:"), (IMP)rbui_pShowSubs, "@@:@"); class_replaceMethod(meta, SEL_("rb_u_toggleMixes:"), (IMP)rbui_pShowNorm, "@@:@"); class_replaceMethod(meta, SEL_("rb_u_tile:mode:"), (IMP)rbui_pTile, "@@:@i");
+    class_replaceMethod(meta, SEL_("rb_u_nd:"), (IMP)rbui_pND, "@@:i");
+#else
+    (void)meta;
+#endif
 }
 
 // ---- 2026-11-23 probe: which reload entry point draws an item the view never had (dropped at its first insert)? ----
+#ifdef ROLEBUS_TEST_ACCESSORS
 static NSString *rbui_ndInfo(NSView *tv, id x) { NSMutableArray *ls = [NSMutableArray array]; if (tv.layer) rbst_collect(tv.layer, 0, ls); BOOL lay = NO; for (CALayer *l in ls) if (rbc_item(l) == x) { lay = YES; break; }
     NSRect f = ((NSRect(*)(id,SEL,id))objc_msgSend)(tv, SEL_("nonWrappingFrameForItem:"), x); id db = msg0(tv, "layoutDatabase"); id li = nil; @try { li = ((id(*)(id,SEL,id))objc_msgSend)(db, SEL_("layoutInfoForItem:"), x); } @catch (id e) {}
     id par = msg0(x, "anchoredToTimelineItem"); return [NSString stringWithFormat:@"%@ layer=%d frame=%@ info=%@ parent=%@(%@)", str(msg0(x, "displayName")), lay, NSStringFromRect(f), li ? NSStringFromClass([li class]) : @"nil", str(msg0(par, "displayName")), NSStringFromClass([par class])]; }
@@ -377,4 +406,4 @@ static NSString *rbui_pND(id s, SEL c, int mode) { return rbmn_main(^NSString *{
         else if (mode == 4) { ((void(*)(id,SEL,id,id))objc_msgSend)(tv, SEL_("queueDeletedObjectsForReload:ofType:"), par, @"TLKItemObjectType"); ((void(*)(id,SEL,id,id))objc_msgSend)(tv, SEL_("queueInsertedObjectsForReload:ofType:"), [par setByAddingObjectsFromSet:it], @"TLKItemObjectType"); ((void(*)(id,SEL,BOOL))objc_msgSend)(tv, SEL_("reloadPendingChangesWithAnimation:"), YES); }
     } @catch (id e) { [o appendFormat:@"exception %@\n", e]; }
     [CATransaction flush]; for (id x in it) [o appendFormat:@"after%d: %@\n", mode, rbui_ndInfo(tv, x)]; return o; }); }
-__attribute__((constructor)) static void rbui_ctorND(void) { Class c = objc_getClass("FFAnchoredSequenceAudioSource"); if (c) class_replaceMethod(object_getClass(c), SEL_("rb_u_nd:"), (IMP)rbui_pND, "@@:i"); }
+#endif

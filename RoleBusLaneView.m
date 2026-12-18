@@ -352,14 +352,22 @@ static void rbl2_arrangeRole(NSString *roleName) {
     } @catch (id e) { rb_log(@"lane arrangeRole exception %@", e); }
 }
 
-// turn the role's Audio Lane on (per role first, then toggleAllAudioLanes as fallback). Used by Show and when lane state is restored.
+static void rbm_ensureAudioLanes(void);
+static BOOL rbl2_roleArranged(NSString *roleName) {
+    @try {
+        id root = rbm_root(); NSString *u = roleName ? rbm_resolve(root, roleName) : nil; id mgr = rbl2_laneMgr(); if (!u || !mgr) return NO;
+        id lane = ((id(*)(id,SEL,id))objc_msgSend)(mgr, SEL_("findLaneByID:"), u);
+        return lane ? ((BOOL(*)(id,SEL,id))objc_msgSend)(mgr, SEL_("arrangedStateForOrganizedLane:"), lane) : NO;
+    } @catch (id e) { return NO; }
+}
+// turn the role's Audio Lane on (per role first, then rbm_ensureAudioLanes as fallback). Used by Show and when lane state is restored.
 static void rbl2_ensureLane(NSString *roleName, NSString *lc) {
-    NSView *tv0 = rbl2_tv(); if (!tv0 || (rbl2_organized() && rbl2_laneLayer(tv0.layer, lc))) return;
+    NSView *tv0 = rbl2_tv(); if (!tv0 || ((rbl2_organized() || rbl2_roleArranged(roleName)) && rbl2_laneLayer(tv0.layer, lc))) return;
     rbl2_arrangeRole(roleName);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{      // fallback: all audio lanes
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{      // fallback: ensure audio lanes on (never toggle them off)
         NSView *tv1 = rbl2_tv(); NSSet *w = rbl2_shownSet(NO);
-        if (tv1 && [w containsObject:lc] && !rbl2_organized()) {
-            @try { ((void(*)(id,SEL,id))objc_msgSend)(activeTimeline(), SEL_("toggleAllAudioLanes:"), nil); gLLaneNote = [NSString stringWithFormat:@"%@: per-role arrange not enough, toggleAllAudioLanes", roleName]; } @catch (id e) {}
+        if (tv1 && [w containsObject:lc] && !rbl2_roleArranged(roleName) && !rbl2_laneLayer(tv1.layer, lc)) {
+            @try { rbm_ensureAudioLanes(); gLLaneNote = [NSString stringWithFormat:@"%@: per-role arrange not enough, ensureAudioLanes", roleName]; } @catch (id e) {}
         } });
 }
 
@@ -499,7 +507,7 @@ static NSView *tvForCheck(void) { return rbl2_tv(); }
     for (NSString *lc in want) {
         NSString *roleName = nil; for (NSDictionary *r in rbm_roleList(root)) if ([rbl2_lc(r[@"name"]) isEqualToString:lc]) roleName = r[@"name"];
         if (!roleName) { RBLaneView *v = _views[lc]; v.hidden = YES; continue; }       // role left the project: keep intent
-        id lane = organized ? rbl2_laneLayer(vl, lc) : nil;      // with Audio Lanes off the layer named like the role is just a connected-clip lane: no band there
+        id lane = (organized || rbl2_roleArranged(roleName)) ? rbl2_laneLayer(vl, lc) : nil;      // organizedMode can be NO while individual role lanes are arranged
         if (!lane) {                                                                   // no lane layer: Audio Lanes off / recycled / no clips
             if ([gLApplied containsObject:lc]) { [gLApplied removeObject:lc]; needReload = YES; }
             ((RBLaneView *)_views[lc]).hidden = YES; continue;
@@ -541,6 +549,7 @@ static void rbl2_enabledChanged(BOOL on) {
 // ---------- bridge methods ----------
 #define RBL_MAIN(expr) ({ __block id rr = nil; void (^blk)(void) = ^{ rr = (expr); }; if ([NSThread isMainThread]) blk(); else dispatch_sync(dispatch_get_main_queue(), blk); rr; })
 
+#ifdef ROLEBUS_TEST_ACCESSORS
 static NSString *l_status(id s, SEL c) {
     return RBL_MAIN(({
         NSMutableString *o = [NSMutableString stringWithFormat:@"enabled=%d key=%@ shown=%@ applied=%@ relayouts=%ld reloads=%ld keys(mouseDowns)=%ld last=[%@]\nsaved lanes=%@ checks=%ld corrections=%ld lastMissing=%ld\n", gEnabled, gLKey, [RBLane shownRoles], [gLApplied allObjects], gLRelayouts, gLReloads, gLKeys, gLLast, rbl2_readLanes(gLKey), gLChecks, gLCorrections, gLMissingLast];
@@ -621,19 +630,23 @@ static NSString *l_simDrag(id s, SEL c, NSString *mods, NSString *role, double t
 }
 static NSString *l_simKey(id s, SEL c, NSString *name) {
     return RBL_MAIN(({
-        NSView *tvv = rbl2_tv(); NSWindow *w = NSApp.keyWindow ?: tvv.window; if (w && !w.isKeyWindow) [w makeKeyWindow]; NSString *chars = @" "; unsigned short kc = 49; NSEventModifierFlags f = 0;
-        if ([name isEqualToString:@"delete"]) { chars = @"\x7f"; kc = 51; }
-        else if ([name isEqualToString:@"space"]) { chars = @" "; kc = 49; }
-        else if ([name hasPrefix:@"cmd-"]) { chars = @"z"; kc = 6; f = NSEventModifierFlagCommand; if ([name containsString:@"shift"]) { f |= NSEventModifierFlagShift; chars = @"Z"; } }
-        NSString *actionResult = nil;
-        if ([name hasPrefix:@"action-"]) { [NSApp.mainMenu update]; BOOL ok = [NSApp sendAction:SEL_([name hasSuffix:@"redo"] ? "redo:" : "undo:") to:nil from:nil];
-            actionResult = [NSString stringWithFormat:@"sendAction %@ -> handled=%d target=%@", name, ok, NSStringFromClass([[NSApp targetForAction:SEL_("undo:")] class])]; }
-        NSString *res = actionResult;
-        if (!res) {
-            NSEvent *dn = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:f timestamp:[NSProcessInfo processInfo].systemUptime windowNumber:w.windowNumber context:nil characters:chars charactersIgnoringModifiers:[chars lowercaseString] isARepeat:NO keyCode:kc];
-            NSEvent *up = [NSEvent keyEventWithType:NSEventTypeKeyUp location:NSZeroPoint modifierFlags:f timestamp:[NSProcessInfo processInfo].systemUptime windowNumber:w.windowNumber context:nil characters:chars charactersIgnoringModifiers:[chars lowercaseString] isARepeat:NO keyCode:kc];
-            [NSApp sendEvent:dn]; [NSApp sendEvent:up];
-            res = [NSString stringWithFormat:@"sent %@ firstResponder=%@ last=[%@]", name, NSStringFromClass([w.firstResponder class]), gLLast];
+        NSString *res = nil;
+        if ([name isEqualToString:@"delete"]) {
+            BOOL handled = NO;
+            for (RBLaneView *v in [RBLane shared].views.allValues) if ([v hasSelection]) { [v deleteSelected]; handled = YES; break; }
+            if (!handled) handled = [NSApp sendAction:@selector(deleteBackward:) to:nil from:nil];
+            res = [NSString stringWithFormat:@"action delete -> handled=%d last=[%@]", handled, gLLast];
+        } else if ([name isEqualToString:@"space"]) {
+            BOOL handled = [NSApp sendAction:SEL_("playPause:") to:nil from:nil];
+            res = [NSString stringWithFormat:@"action space -> handled=%d", handled];
+        } else if ([name hasPrefix:@"cmd-"] || [name hasPrefix:@"action-"]) {
+            BOOL isRedo = [name containsString:@"shift"] || [name hasSuffix:@"redo"];
+            SEL act = isRedo ? SEL_("redo:") : SEL_("undo:");
+            [NSApp.mainMenu update];
+            BOOL ok = [NSApp sendAction:act to:nil from:nil];
+            res = [NSString stringWithFormat:@"sendAction %@ -> handled=%d target=%@", name, ok, NSStringFromClass([[NSApp targetForAction:act] class])];
+        } else {
+            res = [NSString stringWithFormat:@"unsupported test action: %@", name];
         }
         res; }));
 }
@@ -677,10 +690,13 @@ static NSString *l_probe(id s, SEL c, NSString *what) {
                 CALayer *L = ll; [o appendFormat:@"lane layer %@ frame=%@ bounds=%@ hidden=%d sublayers=%lu mask=%@\n", NSStringFromClass([L class]), NSStringFromRect(L.frame), NSStringFromRect(L.bounds), L.hidden, (unsigned long)L.sublayers.count, L.mask];
                 for (CALayer *c in L.sublayers) [o appendFormat:@"  %@ frame=%@ hidden=%d opacity=%.2f subs=%lu\n", NSStringFromClass([c class]), NSStringFromRect(c.frame), c.hidden, c.opacity, (unsigned long)c.sublayers.count]; }
         } else if ([what isEqualToString:@"lanes"]) {
-            __block void (^w2)(CALayer *, int) = nil; w2 = ^(CALayer *l, int d) {
+            __block void (^w2)(CALayer *, int) = nil; __weak __block void (^weakW2)(CALayer *, int) = nil;
+            w2 = ^(CALayer *l, int d) {
                 if ([NSStringFromClass([l class]) isEqualToString:@"FFTimelineLaneLayer"]) { id info = msg0(msg0(l, "itemLaneFragment"), "itemLaneInfo");
                     [o appendFormat:@"lane '%@' rectInView=%@ info.bm=%@\n", msg0(info, "name"), NSStringFromRect([tv.layer convertRect:l.bounds fromLayer:l]), msg0(info, "boxMetrics")]; return; }
-                for (CALayer *sl in l.sublayers) w2(sl, d + 1); };
+                void (^strongW2)(CALayer *, int) = weakW2;
+                for (CALayer *sl in l.sublayers) if (strongW2) strongW2(sl, d + 1); };
+            weakW2 = w2;
             w2(tv.layer, 0); w2 = nil;
             id tl = activeTimeline(); id pres = msg0(tl, "storyPresentation");
             [o appendFormat:@"presentation=%@ organizedMode=%d laneManager=%@\n", [pres class], bool0(pres, "organizedMode"), msg0(pres, "laneManager")];
@@ -688,6 +704,7 @@ static NSString *l_probe(id s, SEL c, NSString *what) {
         [o writeToFile:@"/tmp/rbl2-probe.txt" atomically:YES encoding:NSUTF8StringEncoding error:nil];
         o; }));
 }
+#endif /* ROLEBUS_TEST_ACCESSORS */
 
 static void rbl2_install(Class meta) {
     Class c = NSClassFromString(@"PETimelineLayoutMetrics");
@@ -695,6 +712,7 @@ static void rbl2_install(Class meta) {
     if (m) { gLOrigBM = (void *)method_getImplementation(m); method_setImplementation(m, (IMP)rbl2_boxMetrics); }
     else rb_log(@"lane: boxMetricsForLane: not found");
     gLApplied = [NSMutableSet set];
+#ifdef ROLEBUS_TEST_ACCESSORS
 #define M(sel, fn, enc) class_replaceMethod(meta, SEL_(sel), (IMP)fn, enc)
     M("rb_l_selfcheck", l_selfcheck, "@@:"); M("rb_l_show:", l_show, "@@:@"); M("rb_l_hide:", l_hide, "@@:@"); M("rb_l_toggle:", l_toggle, "@@:@"); M("rb_l_status", l_status, "@@:");
     M("rb_l_snap:", l_snap, "@@:@"); M("rb_l_relayout", l_relayout, "@@:"); M("rb_l_hit:atSeconds:dB:", l_hit, "@@:@dd");
@@ -706,6 +724,9 @@ static void rbl2_install(Class meta) {
     M("rb_l_simKey:", l_simKey, "@@:@"); M("rb_l_levelAt:role:", l_levelAt, "@@:d@");
     M("rb_l_probe:", l_probe, "@@:@"); M("rb_l_audioLanes:", l_audioLanes, "@@:@"); M("rb_l_zoom:", l_zoom, "@@:@"); M("rb_l_scroll:", l_scroll, "@@:d");
 #undef M
+#else
+    (void)meta;
+#endif
     rb_log(@"lane view installed (hook=%d)", m != NULL);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (gEnabled) { [[RBLane shared] startIfNeeded]; rbl2_requestCheck(); [[RBLane shared] relayoutNow]; } });
 }

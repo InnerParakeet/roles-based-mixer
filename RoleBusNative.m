@@ -209,14 +209,14 @@ static NSString *rbn_compare(NSXMLElement *seqA, NSDictionary *sigA, NSXMLElemen
     *cutsOK = !missing.count && !extra.count;
     NSMutableString *r = [NSMutableString string];
     if (*cutsOK) [r appendFormat:@"Cuts: identical. All %lu clips are in the same place, with the same length, lane, source and role.", (unsigned long)na];
-    else [r appendFormat:@"Cuts: DIFFERENT. %lu clip(s) of the original are not in the same place in the copy, %lu are new. Do not send it; see /tmp/rb.log.", (unsigned long)missing.count, (unsigned long)extra.count];
+    else [r appendFormat:@"Cuts: DIFFERENT. %lu clip(s) of the original are not in the same place in the copy, %lu are new. Do not send it; see ~/Library/Logs/RolesBasedMixer/rb.log.", (unsigned long)missing.count, (unsigned long)extra.count];
     if (!changed.count) [r appendString:@"\nClip settings (effects, masks, titles): identical."];
     else {
         NSMutableArray *names = [NSMutableArray array];
         for (NSString *k in changed) { NSRange q = [k rangeOfString:@"\""]; NSRange q2 = q.location == NSNotFound ? q : [k rangeOfString:@"\"" options:0 range:NSMakeRange(q.location + 1, k.length - q.location - 1)];
             NSString *nm = (q.location != NSNotFound && q2.location != NSNotFound) ? [k substringWithRange:NSMakeRange(q.location + 1, q2.location - q.location - 1)] : k;
             if (![names containsObject:nm]) [names addObject:nm]; }
-        [r appendFormat:@"\nClip settings: %lu clip(s) differ (%@%@). Check them before sending; details in /tmp/rb.log.", (unsigned long)changed.count, [[names subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)6, names.count))] componentsJoinedByString:@", "], names.count > 6 ? @", …" : @""];
+        [r appendFormat:@"\nClip settings: %lu clip(s) differ (%@%@). Check them before sending; details in ~/Library/Logs/RolesBasedMixer/rb.log.", (unsigned long)changed.count, [[names subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)6, names.count))] componentsJoinedByString:@", "], names.count > 6 ? @", …" : @""];
     }
     rb_log(@"native: compared %lu vs %lu clips: missing %lu, extra %lu, settings differ %lu", (unsigned long)na, (unsigned long)nb, (unsigned long)missing.count, (unsigned long)extra.count, (unsigned long)changed.count);
     return r;
@@ -432,21 +432,12 @@ static id rbn2_innerSeq(id clip) {
     }
     return [o isKindOfClass:sc] ? o : nil;
 }
-// Final Cut's AddAudioComponentsChangeFlags(nil, 4): @{ <key>: @4 }. The key is a constant string inside Flexo (not exported):
-// read it from its address in this Final Cut build, used only if it really is a string, else an empty dictionary.
-static NSDictionary *rbn2_changeInfo(void) {
-    static NSString *key; static BOOL tried;
-    if (!tried) { tried = YES;
-        Dl_info di; if (dladdr((__bridge void *)objc_getClass("FFAnchoredSequence"), &di) && di.dli_fbase) {
-            id k = (__bridge id)(void *)((char *)di.dli_fbase + 0x14fce08);
-            @try { if ([k isKindOfClass:[NSString class]] && [(NSString *)k length] < 120) key = [k copy]; } @catch (id e) {}
-        }
-        rb_log(@"native2: change-info key %@", key ?: @"(not found, empty dictionary)");
-    }
-    return key ? @{ key: @4 } : @{};
-}
+// Final Cut's audio-component layout change info dictionary (the same flags the FCPXML importer passes). The key is
+// FCP's FFAudioComponentsChange_FlagsKey constant, written out as text so no binary offset is needed.
+static NSDictionary *rbn2_changeInfo(void) { return @{ @"FFAudioComponentsChange_FlagsKey": @4 }; }
 // copy a bus stack onto a component / clip stack: effects (copies), parameters, level curve, pan
-static NSString *rbn2_copyStack(id dst, id src, BOOL *panned) {
+static NSString *rbn2_copyStack(id dst, id src, BOOL *panned, BOOL *okOut) {
+    if (okOut) *okOut = NO;
     if (!dst || !src) return @"no stack";
     @try {
         ((void(*)(id,SEL))objc_msgSend)(dst, SEL_("removeAllEffects"));
@@ -462,6 +453,7 @@ static NSString *rbn2_copyStack(id dst, id src, BOOL *panned) {
             if (panned) *panned = YES;
         }
         rbm_markDirty(dst);
+        if (okOut) *okOut = YES;
         double g = stackVolume(dst); return [NSString stringWithFormat:@"%lu effect(s), level %+.1f dB%@", (unsigned long)n, g > 0 ? 20.0 * log10(g) : -INFINITY, sp ? @", pan" : @""];
     } @catch (NSException *e) { return [NSString stringWithFormat:@"exception %@", e.reason]; }
 }
@@ -531,16 +523,16 @@ static id rbn2_compound(id seq, id root, NSString *name, NSString **why) {
 }
 // set the compound's components view (1 = subroles, 2 = roles) and put busses onto its components.
 // busses: key (role uuid or subrole uid) -> @{stack|silent}. Returns notes; *missing gets the busses with no component.
-static void rbn2_applyComponents(id cmp, long long mode, NSDictionary *busses, double shift, NSMutableArray *notes, NSMutableSet *done) {
+static void rbn2_applyComponents(id cmp, long long mode, NSDictionary *busses, double shift, NSMutableArray *notes, NSMutableSet *done, NSString **errOut) {
     id map = msg0(cmp, "audioComponentsLayoutMap");
-    if (!map) { [notes addObject:@"no audio components on the compound"]; return; }
+    if (!map) { [notes addObject:@"no audio components on the compound"]; if (errOut && !*errOut) *errOut = @"no audio components on the compound"; return; }
     @try {
         if (((long long(*)(id,SEL))objc_msgSend)(map, SEL_("layoutMode")) != mode) {
             id info = ((id(*)(id,SEL,id))objc_msgSend)(map, SEL_("willChangeAudioComponentsLayout:"), rbn2_changeInfo());
             ((void(*)(id,SEL,long long))objc_msgSend)(map, SEL_("setLayoutMode:"), mode);
             ((void(*)(id,SEL,id))objc_msgSend)(map, SEL_("didChangeAudioComponentsLayout:"), info);
         }
-    } @catch (NSException *e) { [notes addObject:[NSString stringWithFormat:@"view switch failed: %@", e.reason]]; return; }
+    } @catch (NSException *e) { NSString *msg = [NSString stringWithFormat:@"view switch failed: %@", e.reason]; [notes addObject:msg]; if (errOut && !*errOut) *errOut = msg; return; }
     NSArray *items = rbn2_items(map);
     rb_log(@"native2: mode %lld items %@", mode, [[items valueForKey:@"role"] componentsJoinedByString:@", "]);
     for (id item in items) {
@@ -567,8 +559,10 @@ static void rbn2_applyComponents(id cmp, long long mode, NSDictionary *busses, d
             id chk = ((id(*)(id,SEL,id,id))objc_msgSend)(map, SEL_("effectStackForKey:layoutItemKey:"), k, mi ?: item);
             rb_log(@"native2: %@ item %@ stack %p (map reads %p)", nm, NSStringFromClass([mi class]), dst, chk);
         } @catch (NSException *e) { rb_log(@"native2: item stack exception %@", e.reason); }
-        NSString *r = rbn2_copyStack(dst, b[@"stack"], NULL);
+        BOOL ok = NO;
+        NSString *r = rbn2_copyStack(dst, b[@"stack"], NULL, &ok);
         [notes addObject:[NSString stringWithFormat:@"%@: %@", nm, r]];
+        if (!ok && errOut && !*errOut) *errOut = [NSString stringWithFormat:@"could not apply bus \"%@\" (%@)", nm, r];
     }
 }
 static NSString *rbn2_busName(id root, NSString *u, BOOL sub) {
@@ -665,13 +659,11 @@ static void rbn2_convertCopy(id pr, id lib, NSString *origName, NSString *newNam
     if (!seq || !root) { rbn_finish(@"The copy has no sequence. Nothing was converted.", alert); return; }
     NSMutableArray *notes = [NSMutableArray array];
     rb_log(@"native2: copy '%@' %@", str(msg0(seq, "displayName")), str(msg0(seq, "mediaIdentifier")));
-    // 0. the copy must never carry plugin busses (it would play them twice with the plugin installed)
+    // 0. guard the copy's store path in memory while converting so RoleBusDup won't populate it; persist native=YES only after conversion succeeds
     NSString *sf = rbdup_storeFile(seq);
     if (sf) {
         if (!gRBNNativeFiles) gRBNNativeFiles = [NSMutableSet set];
         [gRBNNativeFiles addObject:sf];
-        [[NSFileManager defaultManager] createDirectoryAtPath:[sf stringByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:nil];
-        [@{ @"id": sf, @"project": newName, @"native": @YES, @"busses": @{} } writeToFile:sf atomically:YES];
         @synchronized (gStore) { [gStore removeObjectForKey:sf]; }
         rbNativeForget(sf); gRBGen++;
     }
@@ -712,9 +704,9 @@ static void rbn2_convertCopy(id pr, id lib, NSString *origName, NSString *newNam
                 rb_log(@"native2: inner clipped %.3f global %.3f", CMTimeGetSeconds(cr.start), CMTimeGetSeconds(gr.start));
                 NSMutableSet *done = [NSMutableSet set];
                 ((void(*)(id,SEL,id))objc_msgSend)(seq, SEL_("actionBegin:"), @"Subrole Busses"); begun = YES;
-                rbn2_applyComponents(inner, 1, subB, 0, notes, done);
+                rbn2_applyComponents(inner, 1, subB, 0, notes, done, &why);
                 { NSError *ge = nil; begun = NO; ((BOOL(*)(id,SEL,id,BOOL,NSError **))objc_msgSend)(seq, SEL_("actionEnd:save:error:"), @"Subrole Busses", YES, &ge); }
-                for (NSString *u in subB) if (![done containsObject:u]) [notes addObject:[NSString stringWithFormat:@"%@: no subrole component found, NOT converted", subB[u][@"name"] ?: u]];
+                for (NSString *u in subB) if (![done containsObject:u]) { NSString *nm = subB[u][@"name"] ?: u; [notes addObject:[NSString stringWithFormat:@"%@: no subrole component found, NOT converted", nm]]; if (!why) why = [NSString stringWithFormat:@"subrole component \"%@\" was not found", nm]; }
             }
         }
         if (!why) {
@@ -724,16 +716,20 @@ static void rbn2_convertCopy(id pr, id lib, NSString *origName, NSString *newNam
             if (outer) {
                 NSMutableSet *done = [NSMutableSet set];
                 ((void(*)(id,SEL,id))objc_msgSend)(seq, SEL_("actionBegin:"), @"Role Busses"); begun = YES;
-                rbn2_applyComponents(outer, 2, roleB, 0, notes, done);
-                for (NSString *u in roleB) if (![done containsObject:u]) [notes addObject:[NSString stringWithFormat:@"%@: no role component found, NOT converted", roleB[u][@"name"] ?: u]];
-                if (masterSilent) {
+                rbn2_applyComponents(outer, 2, roleB, 0, notes, done, &why);
+                for (NSString *u in roleB) if (![done containsObject:u]) { NSString *nm = roleB[u][@"name"] ?: u; [notes addObject:[NSString stringWithFormat:@"%@: no role component found, NOT converted", nm]]; if (!why) why = [NSString stringWithFormat:@"role component \"%@\" was not found", nm]; }
+                if (!why && masterSilent) {
                     id ms = msg0(outer, "localAudioEffects"); id lc = rbm_levelCh(ms);
                     if (lc) { ((void(*)(id,SEL,double))objc_msgSend)(lc, SEL_("setInitialCurveDoubleValue:"), 0.0); rbm_markDirty(ms); }
+                    else why = @"Master audio stack was not found";
                     [notes addObject:@"Master: silent (its mix was disabled)"];
-                } else if (masterStack) {
+                } else if (!why && masterStack) {
                     id ms = msg0(outer, "localAudioEffects");
                     if (!ms) ms = rbn2_send(outer, "audioEffectsForIdentifier:", nil);
-                    [notes addObject:[NSString stringWithFormat:@"Master: %@", rbn2_copyStack(ms, masterStack, NULL)]];
+                    BOOL mok = NO;
+                    NSString *mr = rbn2_copyStack(ms, masterStack, NULL, &mok);
+                    [notes addObject:[NSString stringWithFormat:@"Master: %@", mr]];
+                    if (!mok) why = [NSString stringWithFormat:@"could not apply Master bus (%@)", mr];
                 }
             }
         }
@@ -748,7 +744,16 @@ static void rbn2_convertCopy(id pr, id lib, NSString *origName, NSString *newNam
     { NSString *real = str(msg0(pr, "displayName")); if (real.length) newName = real; }      // Final Cut makes the name unique (e.g. adds " 1")
     id ec = rbn2_editorContainer();
     if (gRBN2Orig && activeSequence() != gRBN2Orig && [ec respondsToSelector:SEL_("loadEditorForSequence:")]) ((void(*)(id,SEL,id))objc_msgSend)(ec, SEL_("loadEditorForSequence:"), gRBN2Orig);
-    if (why) { rbn_finish([NSString stringWithFormat:@"Stopped: %@.\nThe copy \"%@\" was left as it is (you can delete it); the original was not changed.", why, newName], alert); return; }
+    if (why) {
+        if (sf) { [gRBNNativeFiles removeObject:sf]; rbNativeForget(sf); gRBGen++; }
+        rbn_finish([NSString stringWithFormat:@"Stopped: %@.\nThe copy \"%@\" was left as it is (you can delete it); the original was not changed.", why, newName], alert); return;
+    }
+    if (sf) {
+        [[NSFileManager defaultManager] createDirectoryAtPath:[sf stringByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:nil];
+        [@{ @"id": sf, @"project": newName, @"native": @YES, @"busses": @{} } writeToFile:sf atomically:YES];
+        @synchronized (gStore) { [gStore removeObjectForKey:sf]; }
+        rbNativeForget(sf); gRBGen++;
+    }
     NSString *summary = [notes componentsJoinedByString:@"\n"];
     // 2026-12-05: export the copy for the check 2 s later. Exported right away (a long test project), 12 clips showed disabled video effects as enabled / missing;
     // the same copy exported afterwards matched the original exactly (a transient state while Final Cut settles the compound edit).
@@ -787,7 +792,13 @@ static NSString *rbn2_run(BOOL alert) {
     if (![ec respondsToSelector:SEL_("timelineHeaderMenuItemDuplicateProject:")]) { rbn_finish(@"Final Cut's Duplicate command was not found. Nothing was converted.", alert); return gRBNLast; }
     NSSet *before = rbn2_projectSet(lib); gRBN2Orig = seq;
     if (gEnabled) { gRBNPlugOff = YES; gEnabled = NO; gRBGen++; rb_log(@"native2: Role Bus off while converting"); }
-    ((void(*)(id,SEL,id))objc_msgSend)(ec, SEL_("timelineHeaderMenuItemDuplicateProject:"), nil);
+    @try {
+        ((void(*)(id,SEL,id))objc_msgSend)(ec, SEL_("timelineHeaderMenuItemDuplicateProject:"), nil);
+    } @catch (id ex) {
+        rb_log(@"native2: duplicate threw %@", ex);
+        rbn_finish([NSString stringWithFormat:@"Final Cut's Duplicate command failed (%@). Nothing was converted.", ex], alert);
+        return gRBNLast;
+    }
     gRBNLast = @"duplicating…";
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ rbn2_waitCopy(lib, before, name, newName, roleB, subB, masterStack, masterSilent, alert, 0); });
     return gRBNLast;
@@ -890,6 +901,7 @@ static NSString *rbn_c_markNative(id s, SEL c) {
     return [NSString stringWithFormat:@"marked native %@, removed %lu mix clip(s) ok=%d err=%@ left=%lu", sf.lastPathComponent, (unsigned long)mix.count, ok, e, (unsigned long)findBusClips(root).count];
 }
 static void rbn_register(Class meta) {
+#ifdef ROLEBUS_TEST_ACCESSORS
     class_replaceMethod(meta, SEL_("rb_n_markNative"), (IMP)rbn_c_markNative, "@@:");
     class_replaceMethod(meta, SEL_("rb_n_probe:"), (IMP)rbn_c_probe, "@@:@");
     class_replaceMethod(meta, SEL_("rb_n_projects"), (IMP)rbn_c_projects, "@@:");
@@ -897,4 +909,7 @@ static void rbn_register(Class meta) {
     class_replaceMethod(meta, SEL_("rb_n_last"), (IMP)rbn_c_last, "@@:");
     class_replaceMethod(meta, SEL_("rb_n_exportTest:version:"), (IMP)rbn_c_exportTest, "@@:@@");
     class_replaceMethod(meta, SEL_("rb_n_transformFile:"), (IMP)rbn_c_transformFile, "@@:@");
+#else
+    (void)meta;
+#endif
 }

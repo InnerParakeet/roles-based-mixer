@@ -61,25 +61,31 @@ static BOOL rbg_installDupeHooks(void) {      // v283: idempotent; retried from 
     int n = 0; for (int i = 0; i < 6; i++) { if (gDupeDone[i]) { n++; continue; } Method m = t[i].c ? class_getInstanceMethod(t[i].c, SEL_(t[i].sel)) : NULL; if (!m) continue; *t[i].orig = (void *)method_getImplementation(m); method_setImplementation(m, t[i].imp); gDupeDone[i] = YES; n++; }
     return n == 6;
 }
-static void rbg_installHandlerGuards(void); static void rbrg_install(void);
+static void rbg_installHandlerGuards(void); static void rbrg_install(void); static BOOL rbc_installAll(void);
 // v283: guards on classes that may not exist yet when the plugin loads at launch are retried every poll tick until all are in (objc_getClass lookups only)
 static BOOL gLateAll;
 static void rbg_lateInstall(void) {
     if (gLateAll) return;
     BOOL d = rbg_installDupeHooks(); BOOL h = objc_getClass("TLKDragEdgesHandler") && objc_getClass("TLKSlipSlideHandler"); BOOL e = objc_getClass("FFRoleEditorController") != nil;
     if (h) rbg_installHandlerGuards(); if (e) rbrg_install();
-    if (d && h && e) { gLateAll = YES; rb_log(@"guard: late install complete (dupe, handlers, role editor)"); }
+    BOOL col = rbc_installAll();
+    if (d && h && e && col) { gLateAll = YES; rb_log(@"guard: late install complete (dupe, handlers, role editor, color)"); }
 }
 static void rbg_install(Class meta) {
-    class_replaceMethod(meta, SEL_("rb_g_fader:cur:role:"), (IMP)rbg_testFader, "@@:dd@"); class_replaceMethod(meta, SEL_("rb_g_arm:role:"), (IMP)rbg_testArm, "@@:B@"); class_replaceMethod(meta, SEL_("rb_g_liveKeys:"), (IMP)rbg_lkProbe, "@@:i");
-    rbg_installDeleteGuard(); rbg_installEditGuards2(); rbg_installProbes2(meta);
+    rbg_installDeleteGuard(); rbg_installEditGuards2();
     dispatch_async(dispatch_get_main_queue(), ^{ rbg_installObservers(); });
+    { BOOL ok = rbg_installDupeHooks(); rb_log(@"guard: dupe hooks installed=%d (retried from the poll if not)", ok); }
+#ifdef ROLEBUS_TEST_ACCESSORS
+    class_replaceMethod(meta, SEL_("rb_g_fader:cur:role:"), (IMP)rbg_testFader, "@@:dd@"); class_replaceMethod(meta, SEL_("rb_g_arm:role:"), (IMP)rbg_testArm, "@@:B@"); class_replaceMethod(meta, SEL_("rb_g_liveKeys:"), (IMP)rbg_lkProbe, "@@:i");
+    rbg_installProbes2(meta);
     class_replaceMethod(meta, SEL_("rb_g_setLane:lane:"), (IMP)rbg_setLaneProbe, "@@:@i");
     class_replaceMethod(meta, SEL_("rb_g_select:"), (IMP)rbg_selectName, "@@:@");
     class_replaceMethod(meta, SEL_("rb_g_move:lane:"), (IMP)rbg_moveProbe, "@@:@i");
-    { BOOL ok = rbg_installDupeHooks(); rb_log(@"guard: dupe hooks installed=%d (retried from the poll if not)", ok); }
     class_replaceMethod(meta, SEL_("rb_g_proj"), (IMP)rbg_proj, "@@:"); class_replaceMethod(meta, SEL_("rb_g_undoName"), (IMP)rbg_undoName, "@@:"); class_replaceMethod(meta, SEL_("rb_g_undo1:"), (IMP)rbg_undo1, "@@:@"); class_replaceMethod(meta, SEL_("rb_g_pb:id:"), (IMP)rbg_pbEdit, "@@:@@"); class_replaceMethod(meta, SEL_("rb_g_range:start:dur:"), (IMP)rbg_range, "@@:@dd"); class_replaceMethod(meta, SEL_("rb_g_dragAnchor:names:start:lane:"), (IMP)rbg_dragAnchor, "@@:@@di"); class_replaceMethod(meta, SEL_("rb_g_rangeProbe"), (IMP)rbg_rangeProbe, "@@:"); class_replaceMethod(meta, SEL_("rb_g_upfront"), (IMP)rbg_upfrontCount, "@@:"); class_replaceMethod(meta, SEL_("rb_g_rangeDelete:names:start:dur:"), (IMP)rbg_rangeDelete, "@@:@@dd"); class_replaceMethod(meta, SEL_("rb_g_should:name:"), (IMP)rbg_shouldProbe, "@@:@@"); class_replaceMethod(meta, SEL_("rb_g_handler:name:"), (IMP)rbg_handlerProbe, "@@:@@"); class_replaceMethod(meta, SEL_("rb_g_trimAct:name:sec:"), (IMP)rbg_trimAct, "@@:@@d"); class_replaceMethod(meta, SEL_("rb_g_media"), (IMP)rbg_mediaProbe, "@@:"); class_replaceMethod(meta, SEL_("rb_g_dupeProbe:"), (IMP)rbg_setProbe, "v@:i");
     class_replaceMethod(meta, SEL_("rb_g_ranges"), (IMP)rbg_ranges, "@@:"); class_replaceMethod(meta, SEL_("rb_g_violation"), (IMP)rbg_mixViolationProbe, "@@:"); class_replaceMethod(meta, SEL_("rb_g_endProbe"), (IMP)rbg_endProbe, "@@:"); class_replaceMethod(meta, SEL_("rb_g_refusals"), (IMP)rbg_refusals, "@@:");
+#else
+    (void)meta;
+#endif
 }
 
 // ---- v250 test helpers: safe undo (project id checked) ----
@@ -156,7 +162,7 @@ static NSString *rbg_setLaneProbe(id s, SEL c, NSString *name, int lane) {
         r; }));
 }
 
-static BOOL gEnforcing, gEnfPending; static int gEnfCount;
+static BOOL gEnforcing, gEnfPending; static int gEnfCount; static NSString *gEnfSeqKey;
 static BOOL rbg_mixViolation(id root);
 static NSArray *rbl_violations(id root); static NSUInteger rbl_repair(id root); static void rbl_poll(void); static BOOL rbl_overlaps(id a, id b);      // RoleBusOrderFix.m
 static BOOL rbg_laneViolation(id root) {
@@ -189,16 +195,27 @@ static BOOL rbg_extendInPlace(id root) {
         if (fabs(CMTimeGetSeconds(r.start) - CMTimeGetSeconds(rr.start)) > 0.02) return NO;
         if (fabs(CMTimeGetSeconds(r.duration) - CMTimeGetSeconds(sd)) > 0.05) [fix addObject:m]; }
     if (!fix.count) return NO;
-    id seq = activeSequence(); BOOL ok = YES; BOOL grouped = NO;
+    id seq = activeSequence(); BOOL ok = NO; BOOL grouped = NO; BOOL completed = NO;
     id um = nil; @try { um = msg0(msg0(seq, "undoHandler"), "undoManager"); } @catch (id e) {}
     BOOL dis = um && [um isKindOfClass:[NSUndoManager class]]; if (dis) [(NSUndoManager *)um disableUndoRegistration];
-    gOwnEdit = YES;
+    BOOL prevOwn = gOwnEdit; gOwnEdit = YES;
     @try {
         @try { ((void(*)(id,SEL,id))objc_msgSend)(seq, SEL_("actionBegin:"), @"Fit Role Mixes"); grouped = YES; } @catch (id e) {}
         for (id m in fix) { CMTimeRange r = ((CMTimeRange(*)(id,SEL))objc_msgSend)(m, SEL_("clippedRange")); r.duration = sd; ((void(*)(id,SEL,CMTimeRange))objc_msgSend)(m, SEL_("setClippedRange:"), r); }
-        if (grouped) { NSError *err = nil; ok = ((BOOL(*)(id,SEL,id,BOOL,NSError **))objc_msgSend)(seq, SEL_("actionEnd:save:error:"), @"Fit Role Mixes", YES, &err); }
+        completed = YES;
+        ok = YES;
     } @catch (id e) { rb_log(@"extend exception %@", e); ok = NO; }
-    gOwnEdit = NO; if (dis) [(NSUndoManager *)um enableUndoRegistration];
+    @finally {
+        if (grouped) {
+            NSError *err = nil;
+            @try {
+                BOOL endOk = ((BOOL(*)(id,SEL,id,BOOL,NSError **))objc_msgSend)(seq, SEL_("actionEnd:save:error:"), @"Fit Role Mixes", completed, &err);
+                if (completed) ok = endOk;
+            } @catch (id e2) { rb_log(@"extend actionEnd exception %@", e2); ok = NO; }
+        }
+        gOwnEdit = prevOwn;
+        if (dis) [(NSUndoManager *)um enableUndoRegistration];
+    }
     rb_log(@"lanes: stretched %lu mix clip(s) to %.3f s in place (ok=%d)", (unsigned long)fix.count, CMTimeGetSeconds(sd), ok);
     return ok;
 }
@@ -207,10 +224,12 @@ static void rbg_enforceNow(void) {
     if (!gEnabled || gEnforcing || rb_idleHere()) return;
     id root = rbm_root(); if (!root) return;
     @try {
-        if (!findBusClips(root).count || !rbg_laneViolation(root)) return;
-        if (gEnfCount++ > 150) return;      // safety
-        if (rbg_extendInPlace(root)) return;      // v238
-        if (!rbg_mixViolation(root) && rbl_repair(root) && !rbl_violations(root).count) return;      // v386: order repaired in place (replant, undo off, no churn)      // v238: only the project length changed: stretch the mixes where they are (no remove/re-add, nothing jumps)
+        NSString *sk = seqKeyOf(root);
+        if (sk && ![sk isEqual:gEnfSeqKey]) { gEnfSeqKey = sk; gEnfCount = 0; }
+        if (!findBusClips(root).count || !rbg_laneViolation(root)) { gEnfCount = 0; return; }
+        if (gEnfCount++ > 150) return;      // safety (scoped to active sequence; resets on clean state)
+        if (rbg_extendInPlace(root)) { gEnfCount = 0; return; }      // v238
+        if (!rbg_mixViolation(root) && rbl_repair(root) && !rbl_violations(root).count) { gEnfCount = 0; return; }      // v386: order repaired in place (replant, undo off, no churn)
         { BOOL allSoft = !rbg_mixViolation(root); for (NSDictionary *d in rbl_violations(root)) if (![d[@"soft"] boolValue]) allSoft = NO; if (allSoft) { rb_log(@"lanes: only the role-mix-above-sub-mixes rule is violated and the in-place repair did not settle it; no Hide+Show"); return; } }      // v480
         if (!rbg_mixViolation(root)) { static double lastNote; double nw = CACurrentMediaTime(); if (nw - lastNote > 30) { lastNote = nw; rb_log(@"lanes: lane order not settled by the in-place repair; no Hide+Show (it re-anchors the same way and closes open effect windows)"); } return; }      // 2026-12-17: Hide+Show only for start/length/duplicate problems
         gEnforcing = YES;
@@ -278,7 +297,9 @@ static BOOL rbg_anc1(id self, SEL c, id item, CMTime a, CMTime b, id cont, long 
 }
 static void rbg_setLogAnchor(id s, SEL c, BOOL b) { gLogAnchor = b; }
 static void rbg_installDeleteGuard(void) {
+#ifdef ROLEBUS_TEST_ACCESSORS
     class_replaceMethod(object_getClass(objc_getClass("FFAnchoredSequenceAudioSource")), SEL_("rb_o_logAnchor:"), (IMP)rbg_setLogAnchor, "v@:B");
+#endif
     { Class q = objc_getClass("FFAnchoredSequence"); Method m = class_getInstanceMethod(q, SEL_("actionAnchorItem:withAnchorInLocalTime:atTime:inContainer:inContainerAnchorLane:error:"));
       if (m) { gOrigAnc1 = (void *)method_getImplementation(m); method_setImplementation(m, (IMP)rbg_anc1); } }
     Class q = objc_getClass("FFAnchoredSequence");
@@ -320,19 +341,19 @@ static NSString *rbg_shiftPan(id st, double delta) {
 // The layer list is found once per ride (cached 1 s), so no tree walk per key. Mode bits (rb_g_liveKeys:): 1 updateChannel,
 // 2 updateCurveLayers, 4 didSetChannelAndKeepSelection:YES, 8 FFPostChannelChangedNotification(ch,0); 0 = off.
 static int gLKMode = 3; static long gLKRuns, gLKLayers; static NSMutableDictionary *gLKCache; static NSMutableSet *gLKPending;
-static void rbg_lkFind(CALayer *l, id clip, NSMutableArray *out, BOOL in) {
+static void rbg_lkFind(CALayer *l, id clip, NSHashTable *out, BOOL in) {
     if (!in && [NSStringFromClass(l.class) isEqual:@"PETimelineItemLayer"]) { id it = nil; @try { it = msg0(l, "item") ?: msg0(l, "representedObject"); } @catch (id e) {} if (it != clip) return; in = YES; }
-    if (in && [l isKindOfClass:objc_getClass("FFCurveEditorLayer")]) { [out addObject:[NSValue valueWithNonretainedObject:l]]; return; }
+    if (in && [l isKindOfClass:objc_getClass("FFCurveEditorLayer")]) { [out addObject:l]; return; }
     for (CALayer *z in [l.sublayers copy]) rbg_lkFind(z, clip, out, in);
 }
 static void rbg_lkRun(NSString *role) {
     if (!gLKMode || !gEnabled) return;
     id root = rbm_root(); NSString *u = root ? rbm_resolve(root, role) : nil; id clip = u ? rbm_clipFor(root, u) : nil; if (!clip) return;
     if (!gLKCache) gLKCache = [NSMutableDictionary dictionary];
-    NSDictionary *c = gLKCache[u]; NSArray *ls = (c && c[@"clip"] == clip && CFAbsoluteTimeGetCurrent() - [c[@"t"] doubleValue] < 1.0) ? c[@"layers"] : nil;
-    if (!ls) { NSMutableArray *a = [NSMutableArray array]; NSView *tv = rbl2_tv(); if (tv) rbg_lkFind(tv.layer, clip, a, NO); ls = a; gLKCache[u] = @{ @"clip": clip, @"t": @(CFAbsoluteTimeGetCurrent()), @"layers": a }; }
+    NSDictionary *c = gLKCache[u]; NSHashTable *ls = (c && c[@"clip"] == clip && CFAbsoluteTimeGetCurrent() - [c[@"t"] doubleValue] < 1.0) ? c[@"layers"] : nil;
+    if (!ls) { NSHashTable *a = [NSHashTable weakObjectsHashTable]; NSView *tv = rbl2_tv(); if (tv) rbg_lkFind(tv.layer, clip, a, NO); ls = a; gLKCache[u] = @{ @"clip": clip, @"t": @(CFAbsoluteTimeGetCurrent()), @"layers": a }; }
     id st = msg0(clip, "localAudioEffects"); id ch = st ? rbm_levelCh(st) : nil;
-    for (NSValue *v in ls) { CALayer *l = v.nonretainedObjectValue; if (!l.superlayer) { [gLKCache removeObjectForKey:u]; continue; }
+    for (CALayer *l in ls.allObjects) { if (!l || !l.superlayer) { [gLKCache removeObjectForKey:u]; continue; }
         @try {
             if ((gLKMode & 1) && [l respondsToSelector:SEL_("updateChannel")]) ((void(*)(id,SEL))objc_msgSend)(l, SEL_("updateChannel"));
             if ((gLKMode & 4) && [l respondsToSelector:SEL_("didSetChannelAndKeepSelection:")]) ((void(*)(id,SEL,BOOL))objc_msgSend)(l, SEL_("didSetChannelAndKeepSelection:"), YES);
@@ -484,7 +505,10 @@ static void rbg_installTitle(void) {
     Class k = objc_getClass("FFProTimelineItemTitleBuilder"); if (!k) return;
     Method a = class_getInstanceMethod(k, SEL_("namesOfItemRoles")), b = class_getInstanceMethod(k, SEL_("buildTitle")); if (!a || !b || gO_titleRoles) return;
     gO_titleRoles = method_getImplementation(a); method_setImplementation(a, (IMP)rbg_titleRoles); gO_buildTitle = method_getImplementation(b); method_setImplementation(b, (IMP)rbg_buildTitle);
-    class_replaceMethod(object_getClass(objc_getClass("FFAnchoredSequenceAudioSource")), SEL_("rb_g_titles"), (IMP)rbg_titles, "@@:"); rb_log(@"guard: title hooks installed");
+#ifdef ROLEBUS_TEST_ACCESSORS
+    class_replaceMethod(object_getClass(objc_getClass("FFAnchoredSequenceAudioSource")), SEL_("rb_g_titles"), (IMP)rbg_titles, "@@:");
+#endif
+    rb_log(@"guard: title hooks installed");
 }
 // test: FFAssignRoleCommand's action on clips picked by name (the same call the Assign Audio Roles menu makes); role = another item's first role
 static NSString *rbg_assign(id s, SEL c, NSString *pid, NSString *names, NSString *roleName) { return RBM_ON_MAIN(({ NSString *r = @"role not found"; id seq = activeSequence(), root = rbm_root();
@@ -493,7 +517,10 @@ static NSString *rbg_assign(id s, SEL c, NSString *pid, NSString *names, NSStrin
         if (role) { NSError *e = nil; BOOL ok = ((BOOL(*)(id,SEL,id,id,unsigned,NSError **))objc_msgSend)((id)objc_getClass("FFAnchoredObjectOperations"), SEL_("actionSetRole:forObjects:withOptions:error:"), role, its, 0u, &e);
             NSMutableString *o = [NSMutableString stringWithFormat:@"ok=%d err=%@ ", ok, e]; for (id it in its) [o appendFormat:@"%@=%@ ", str(msg0(it, "displayName")), nameOfRole(rbFirstRole(it))]; r = o; } } r; })); }
 static void rbg_installEditGuards(void) {
-    rbg_installTitle(); class_replaceMethod(object_getClass(objc_getClass("FFAnchoredSequenceAudioSource")), SEL_("rb_g_assign:names:role:"), (IMP)rbg_assign, "@@:@@@");
+    rbg_installTitle();
+#ifdef ROLEBUS_TEST_ACCESSORS
+    class_replaceMethod(object_getClass(objc_getClass("FFAnchoredSequenceAudioSource")), SEL_("rb_g_assign:names:role:"), (IMP)rbg_assign, "@@:@@@");
+#endif
     rbg_hook("actionNudgeAnchoredItems:rootItem:nudgeAmount:error:", (IMP)rbg_nudgeA, &gO_nudgeA);
     rbg_hook("actionNudgeSpineItems:rootItem:nudgeAmount:error:", (IMP)rbg_nudgeS, &gO_nudgeS);
     rbg_hook("actionTrimEdit:endEdits:edgeType:byDelta:trimCommand:temporalResolutionMode:animationHint:error:", (IMP)rbg_trimEdit, &gO_trimEdit);
@@ -564,15 +591,35 @@ static void rbg_installEditGuards2(void) { rbg_installEditGuards(); rbg_installD
 
 // ---- timeline-module drag operations (horizontal/vertical drag of connected clips and spine moves) ----
 static IMP gO_opMove1, gO_opMove2, gO_opAnchor;
+static id rbg_firstOf(id coll) {
+    if ([coll isKindOfClass:[NSArray class]]) return [(NSArray *)coll firstObject];
+    if ([coll isKindOfClass:[NSOrderedSet class]]) return [(NSOrderedSet *)coll firstObject];
+    if ([coll isKindOfClass:[NSSet class]]) return [(NSSet *)coll anyObject];
+    return coll;
+}
 static BOOL rbg_opMove1(id self, SEL c, id items, id placing, id cont, unsigned long idx, CMTime t, NSError **e) {
-    BOOL a = NO; id f = rbg_filterAny(items, &a); if (a) { if (rbg_emptyish(f)) { rbg_refuse("drag (spine move)"); return YES; } f = items; }
+    BOOL a = NO; id f = rbg_filterAny(items, &a);
+    if (a) { rbg_refuse("drag (spine move)"); if (rbg_emptyish(f)) return YES; if (rbg_isMixObj(placing)) placing = rbg_firstOf(f); }
+    else if (!gOwnEdit && gEnabled && rbg_isMixObj(placing)) { rbg_refuse("drag (spine move)"); return YES; }
     return ((BOOL(*)(id,SEL,id,id,id,unsigned long,CMTime,NSError **))gO_opMove1)(self, c, f, placing, cont, idx, t, e); }
 static BOOL rbg_opMove2(id self, SEL c, id items, BOOL snap, id cont, unsigned long idx, CMTime t, NSError **e) {
-    BOOL a = NO; id f = rbg_filterAny(items, &a); if (a) { if (rbg_emptyish(f)) { rbg_refuse("drag (move)"); return YES; } f = items; }
+    BOOL a = NO; id f = rbg_filterAny(items, &a);
+    if (a) { rbg_refuse("drag (move)"); if (rbg_emptyish(f)) return YES; }
     return ((BOOL(*)(id,SEL,id,BOOL,id,unsigned long,CMTime,NSError **))gO_opMove2)(self, c, f, snap, cont, idx, t, e); }
 static BOOL rbg_opAnchor(id self, SEL c, id *items, id cont, id by, CMTime t, id lane, NSError **e) {
     if (gLogAnchor) rb_log(@"opAnchor items=%@ lane=%@", items ? *items : nil, lane);
-    if (items && *items) { BOOL a = NO; id f = rbg_filterAny(*items, &a); if (a && rbg_emptyish(f)) { rbg_refuse("drag (connect)"); return YES; } if (a) rb_log(@"guard: drag carries mix clip(s) along with other clips; let through, backstop checks after"); }
+    if (items && *items) {
+        BOOL a = NO; id f = rbg_filterAny(*items, &a);
+        if (a) {
+            rbg_refuse("drag (connect)");
+            if (rbg_emptyish(f)) return YES;
+            if (rbg_isMixObj(by)) by = rbg_firstOf(f);
+            id filtered = f;
+            BOOL ok = ((BOOL(*)(id,SEL,id *,id,id,CMTime,id,NSError **))gO_opAnchor)(self, c, &filtered, cont, by, t, lane, e);
+            *items = filtered;
+            return ok;
+        }
+    }
     return ((BOOL(*)(id,SEL,id *,id,id,CMTime,id,NSError **))gO_opAnchor)(self, c, items, cont, by, t, lane, e); }
 static void rbg_installDragGuards(void) {
     Class q = objc_getClass("FFAnchoredTimelineModule");
@@ -587,7 +634,13 @@ static void rbg_installDragGuards(void) {
 
 // ================= v255: up-front gesture guards + range removal =================
 static int gUpfront;
-static id rbg_objOf(id x) { for (const char *a : (const char *[]){ "object", "representedToolObject", "representedObject", "item", "anchoredObject" }) { if (x && [x respondsToSelector:SEL_(a)]) { id r = msg0(x, a); if (r && r != x) return r; } } return nil; }
+static id rbg_objOf(id x) {
+    static const char *const attrs[] = { "object", "representedToolObject", "representedObject", "item", "anchoredObject" };
+    for (size_t i = 0; i < sizeof(attrs) / sizeof(attrs[0]); i++) {
+        if (x && [x respondsToSelector:SEL_(attrs[i])]) { id r = msg0(x, attrs[i]); if (r && r != x) return r; }
+    }
+    return nil;
+}
 static BOOL rbg_mixElem(id x) { if (!x) return NO; if (rbg_isMixObj(x)) return YES; id o = rbg_objOf(x); return o ? rbg_isMixObj(o) : NO; }
 // 1 = single/collection with a mix and NO normal item (all mix); 2 = mixed; 0 = no mix
 static int rbg_mixKind(id x) {

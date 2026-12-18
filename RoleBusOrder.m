@@ -25,8 +25,9 @@ static BOOL rbo_moveRole(NSString *uid, NSUInteger dest) {
     if (!((BOOL(*)(id,SEL,id))objc_msgSend)(mgr, SEL_("canMoveOrganizedLane:"), lane)) return NO;
     NSUInteger src = [rbo_childLanes(f) indexOfObject:lane]; if (dest > src) dest -= 1;      // FCP's toIndex counts in the array AFTER the lane is taken out
     ((void(*)(id,SEL))objc_msgSend)(mgr, SEL_("beginTransaction"));
-    BOOL ok = ((BOOL(*)(id,SEL,id,NSUInteger,id))objc_msgSend)(mgr, SEL_("moveChildLanes:toIndex:forOrganizedLane:"), @[lane], dest, f);
-    ((void(*)(id,SEL))objc_msgSend)(mgr, SEL_("endTransaction"));
+    BOOL ok = NO;
+    @try { ok = ((BOOL(*)(id,SEL,id,NSUInteger,id))objc_msgSend)(mgr, SEL_("moveChildLanes:toIndex:forOrganizedLane:"), @[lane], dest, f); }
+    @finally { ((void(*)(id,SEL))objc_msgSend)(mgr, SEL_("endTransaction")); }
     if (gRBOPersist) ((void(*)(id,SEL))objc_msgSend)(mgr, SEL_("persistLaneStatesToSequence"));
     rb_log(@"order: move %@ to %lu -> %d", uid, (unsigned long)dest, ok);
     return ok;
@@ -63,7 +64,14 @@ static id c_oAssign(id self, SEL _c, id clipName, id roleName) {
         res; })); } @catch (id e) { return [NSString stringWithFormat:@"EXC %@", e]; }
 }
 static void rbo_installLane(void); static void rbo_setClamp(id s, SEL c, BOOL b);
-static void rbo_install(Class meta) { rbo_installLane(); class_replaceMethod(meta, SEL_("rb_o_clamp:"), (IMP)rbo_setClamp, "v@:B"); class_replaceMethod(meta, SEL_("rb_o_subs"), (IMP)c_oSubs, "@@:"); class_replaceMethod(meta, SEL_("rb_o_assign:role:"), (IMP)c_oAssign, "@@:@@"); class_replaceMethod(meta, SEL_("rb_o_move:to:"), (IMP)c_oMove, "@@:@i"); class_replaceMethod(meta, SEL_("rb_o_drag:to:"), (IMP)c_oDrag, "@@:ii"); class_replaceMethod(meta, SEL_("rb_o_lanes"), (IMP)c_oLanes, "@@:"); }
+static void rbo_install(Class meta) {
+    rbo_installLane();
+#ifdef ROLEBUS_TEST_ACCESSORS
+    class_replaceMethod(meta, SEL_("rb_o_clamp:"), (IMP)rbo_setClamp, "v@:B"); class_replaceMethod(meta, SEL_("rb_o_subs"), (IMP)c_oSubs, "@@:"); class_replaceMethod(meta, SEL_("rb_o_assign:role:"), (IMP)c_oAssign, "@@:@@"); class_replaceMethod(meta, SEL_("rb_o_move:to:"), (IMP)c_oMove, "@@:@i"); class_replaceMethod(meta, SEL_("rb_o_drag:to:"), (IMP)c_oDrag, "@@:ii"); class_replaceMethod(meta, SEL_("rb_o_lanes"), (IMP)c_oLanes, "@@:");
+#else
+    (void)meta;
+#endif
+}
 
 // ---- request A: a clip added to a role lands ABOVE the role's mix clip at once (no later re-placement) ----
 // FCP picks the "empty lane" for a pasted/connected item = below everything (rank max+1), i.e. below the mix. We answer with the mix's own lane
@@ -94,9 +102,10 @@ static void rbo_installLane(void) {
 }
 static void rbo_setClamp(id s, SEL c, BOOL b) { gClampLane = b; }
 
-// ---- v273 (EXPERIMENTAL, default OFF, untested live): with subrole lanes on, the Role Mix clip sits in its subrole's lane ("<Role>-1") and other subrole lanes of the role
-// can end up BELOW it. Fix: move the child lane of the mix's subrole to the LAST index among the role lane's children. Switch: NSUserDefaults RBSubLaneFix or +rb_o_subLaneFix:(BOOL).
-static BOOL gSubLaneFix = YES;      // v278: default ON (the role mix subrole lane must be last)
+// ---- v303 ("Roles Redux"): with subrole lanes on, the Role Mix clip sits in its own "<Role> Mix" child lane,
+// which belongs FIRST (index 0, directly under the storyline, above the other subrole lanes of the role).
+// Switch: NSUserDefaults RBSubLaneFix = NO to disable.
+static BOOL gSubLaneFix = YES;      // v303: default ON (the role mix subrole lane stays FIRST at index 0)
 static NSString *rbo_subLanes(BOOL fix) {
     id mgr = rbl2_laneMgr(), f = rbo_audioFolder(); if (!mgr || !f) return @"no lane manager";
     id root = rbm_root(); NSMutableString *o = [NSMutableString string];
@@ -110,11 +119,13 @@ static NSString *rbo_subLanes(BOOL fix) {
             [o appendFormat:@"%@: laneArranged=%d kids=%@ mixSub=%@ mixLaneIndex=%ld kidStates(arr,en,hid)=%@\n", lid, ((BOOL(*)(id,SEL,id))objc_msgSend)(mgr, SEL_("arrangedStateForOrganizedLane:"), L), [ids componentsJoinedByString:@", "], subuid, mine ? (long)[kids indexOfObject:mine] : -1L, [arr componentsJoinedByString:@" "]];
             if (fix && mine) { BOOL anyOn = NO; for (id k in kids) if (k != mine && ((BOOL(*)(id,SEL,id))objc_msgSend)(mgr, SEL_("arrangedStateForOrganizedLane:"), k)) anyOn = YES;
                 BOOL cur = ((BOOL(*)(id,SEL,id))objc_msgSend)(mgr, SEL_("arrangedStateForOrganizedLane:"), mine);
-                if (cur != anyOn) { ((void(*)(id,SEL))objc_msgSend)(mgr, SEL_("beginTransaction")); ((void(*)(id,SEL,BOOL,id))objc_msgSend)(mgr, SEL_("setArrangedState:forOrganizedLane:"), anyOn, mine); ((void(*)(id,SEL))objc_msgSend)(mgr, SEL_("endTransaction")); ((void(*)(id,SEL))objc_msgSend)(mgr, SEL_("persistLaneStatesToSequence")); rb_log(@"sublane: mix subrole lane arranged -> %d (siblings %d)", anyOn, anyOn); } }
+                if (cur != anyOn) { ((void(*)(id,SEL))objc_msgSend)(mgr, SEL_("beginTransaction")); @try { ((void(*)(id,SEL,BOOL,id))objc_msgSend)(mgr, SEL_("setArrangedState:forOrganizedLane:"), anyOn, mine); } @finally { ((void(*)(id,SEL))objc_msgSend)(mgr, SEL_("endTransaction")); } ((void(*)(id,SEL))objc_msgSend)(mgr, SEL_("persistLaneStatesToSequence")); rb_log(@"sublane: mix subrole lane arranged -> %d (siblings %d)", anyOn, anyOn); } }
             if (fix && mine && [kids indexOfObject:mine] != 0 && ((BOOL(*)(id,SEL,id))objc_msgSend)(mgr, SEL_("canMoveOrganizedLane:"), mine)) {
                 ((void(*)(id,SEL))objc_msgSend)(mgr, SEL_("beginTransaction"));
-                BOOL ok = ((BOOL(*)(id,SEL,id,NSUInteger,id))objc_msgSend)(mgr, SEL_("moveChildLanes:toIndex:forOrganizedLane:"), @[mine], 0, L);
-                ((void(*)(id,SEL))objc_msgSend)(mgr, SEL_("endTransaction")); ((void(*)(id,SEL))objc_msgSend)(mgr, SEL_("persistLaneStatesToSequence"));
+                BOOL ok = NO;
+                @try { ok = ((BOOL(*)(id,SEL,id,NSUInteger,id))objc_msgSend)(mgr, SEL_("moveChildLanes:toIndex:forOrganizedLane:"), @[mine], 0, L); }
+                @finally { ((void(*)(id,SEL))objc_msgSend)(mgr, SEL_("endTransaction")); }
+                ((void(*)(id,SEL))objc_msgSend)(mgr, SEL_("persistLaneStatesToSequence"));
                 [o appendFormat:@"  moved mix subrole lane FIRST -> %d\n", ok]; rb_log(@"sublane: moved %@ first in %@ ok=%d", subuid, lid, ok); }
         }
         if (fix) { NSString *mm = nil; for (id l in rbo_childLanes(f)) if ([(str(msg0(l, "name")) ?: @"") isEqual:@"Master Mix"]) mm = rbo_laneID(l);
@@ -125,7 +136,13 @@ static NSString *rbo_subLanes(BOOL fix) {
 static NSString *c_oSubLanes(id s, SEL c, BOOL fix) { return RBX_MAIN(rbo_subLanes(fix)); }
 static void c_oSubFix(id s, SEL c, BOOL on) { gSubLaneFix = on; rb_log(@"sublane fix=%d", on); }
 static void rbo_subLanePoll(void) { if (!gEnabled) return; id d = [[NSUserDefaults standardUserDefaults] objectForKey:@"RBSubLaneFix"]; if (!gSubLaneFix || (d && ![d boolValue])) return; (void)rbo_subLanes(YES); }
-static void rbo_installSub(Class meta) { class_replaceMethod(meta, SEL_("rb_o_subLanes:"), (IMP)c_oSubLanes, "@@:B"); class_replaceMethod(meta, SEL_("rb_o_subLaneFix:"), (IMP)c_oSubFix, "v@:B"); }
+static void rbo_installSub(Class meta) {
+#ifdef ROLEBUS_TEST_ACCESSORS
+    class_replaceMethod(meta, SEL_("rb_o_subLanes:"), (IMP)c_oSubLanes, "@@:B"); class_replaceMethod(meta, SEL_("rb_o_subLaneFix:"), (IMP)c_oSubFix, "v@:B");
+#else
+    (void)meta;
+#endif
+}
 // test helpers (v277): set the arranged state of every child lane of a main role lane; remove a library role by uid
 static NSString *rbo_setArr(id s, SEL c, NSString *mainUID, BOOL on) { return RBX_MAIN(({ id mgr = rbl2_laneMgr(), f = rbo_audioFolder(); NSString *r = @"no lane"; int n = 0;
     for (id L in rbo_childLanes(f)) if ([rbo_laneID(L) isEqual:mainUID]) { id kids = ((id(*)(id,SEL,id))objc_msgSend)(mgr, SEL_("childLanesForOrganizedLane:"), L);
@@ -134,4 +151,10 @@ static NSString *rbo_setArr(id s, SEL c, NSString *mainUID, BOOL on) { return RB
     r; })); }
 static NSString *rbo_rmRole(id s, SEL c, NSString *uid) { return RBX_MAIN(({ id lib = msg0(activeSequence(), "library");
     ((void(*)(id,SEL,id,id,id,id,id,id))objc_msgSend)(lib, SEL_("actionAddNewMainRoles:addNewSubRoles:reassignRoles:renameExistingRoles:changeColorOfExistingRoles:removeExistingRoles:"), nil, nil, nil, nil, nil, [NSSet setWithObject:uid]); @"removed requested"; })); }
-static void rbo_installTestHelpers(Class meta) { class_replaceMethod(meta, SEL_("rb_o_setArr:on:"), (IMP)rbo_setArr, "@@:@B"); class_replaceMethod(meta, SEL_("rb_o_rmRole:"), (IMP)rbo_rmRole, "@@:@"); }
+static void rbo_installTestHelpers(Class meta) {
+#ifdef ROLEBUS_TEST_ACCESSORS
+    class_replaceMethod(meta, SEL_("rb_o_setArr:on:"), (IMP)rbo_setArr, "@@:@B"); class_replaceMethod(meta, SEL_("rb_o_rmRole:"), (IMP)rbo_rmRole, "@@:@");
+#else
+    (void)meta;
+#endif
+}
