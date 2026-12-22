@@ -257,14 +257,14 @@ BODY = f"""
 <table>
 <tr><th>Control</th><th>Does</th></tr>
 <tr><td>Faders 1–8</td><td>The mixer's strips from left to right, without Master</td></tr>
-<tr><td>Fader 9</td><td>Master</td></tr>
 <tr><td>Knobs</td><td>Pan. Press = centre.</td></tr>
 <tr><td>Rec / Solo / Mute</td><td>Arm / solo / mute</td></tr>
 <tr><td>Select</td><td>The strip a single-fader device controls. It also follows the clip you pick in the timeline, or a strip's name plate you click.</td></tr>
 <tr><td>Bank / Channel</td><td>Move by 8 strips / 1 strip</td></tr>
-<tr><td>Play, Stop, Undo</td><td>The same in Final Cut Pro</td></tr>
+<tr><td>Play, Stop</td><td>The same in Final Cut Pro</td></tr>
 </table>
 <p>Motorized faders, button lights, meters and the display follow the mixer, and one fader move is one undo step. If the role mixes are hidden, moving a fader shows them first. The faders use the mixer's own scale, so dB marks printed on the hardware won't match exactly.</p>
+<p>CommandPost 3.2.3 has no controls for the Master fader or Undo, so use the Master strip on screen and Undo in Final Cut Pro.</p>
 <p>Tested with CommandPost 3.2.3 and simulated surfaces, not yet with physical hardware.</p>
 
 <h2 id="export">Export, duplicates and where settings live</h2>

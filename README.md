@@ -37,14 +37,15 @@ Hardware mixers and control surfaces work through **[CommandPost](https://comman
 | Control | Does |
 |---|---|
 | Faders 1-8 | The mixer's strips from left to right, without Master |
-| Fader 9 | Master |
 | Knobs | Pan (press = centre) |
 | Rec / Solo / Mute | Arm / solo / mute |
 | Select | The strip a single-fader device controls. Also follows the clip you pick in the timeline. |
 | Bank / Channel | Move by 8 strips / 1 strip |
-| Play, Stop, Undo | The same in Final Cut Pro |
+| Play, Stop | The same in Final Cut Pro |
 
 Motorized faders, button lights, meters and the display follow the mixer. One fader move is one undo step. The faders use the mixer's own scale, so dB marks printed on the hardware won't match exactly.
+
+CommandPost 3.2.3 has no controls for the Master fader or Undo, so use the Master strip on screen and Undo in Final Cut Pro.
 
 **Please note:** this has been tested with CommandPost 3.2.3 and with simulated surfaces, not yet with physical hardware. If you try it with a real surface, [tell us how it went](https://github.com/InnerParakeet/roles-based-mixer/issues/new?template=problem.yml).
 

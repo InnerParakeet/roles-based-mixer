@@ -255,9 +255,30 @@ static void rbg_sanitizeMixes(id root) {
     static long lastGen = -1; static __weak id lastRoot; if (lastGen == gRBGen && lastRoot == root) return; lastGen = gRBGen; lastRoot = root;
     @try { for (NSDictionary *c in findBusClips(root)) { id st = msg0(c[@"clip"], "localAudioEffects"); if (st) rb_sanitizeStack(st, [NSString stringWithFormat:@"mix clip %@", busKeyOfClip(c[@"clip"])]); } } @catch (id e) {}
 }
-static void rbg_pollMixes(void) { id root = rbm_root(); if (!root || !gEnabled || gEnforcing || gEnfPending) return; rbg_sanitizeMixes(root); if (findBusClips(root).count && rbg_mixViolation(root)) rbg_scheduleEnforce(); }      // v307: undo does not close an undo group, so a stale mix length is also noticed by the poll
+// Mute = the mix clip is disabled. Final Cut does not rebuild a playing stream for that, so the change was only heard after stop + play.
+// Every project edit (M button, Disable / V, undo, redo) compares the disabled mix clips with the last look and rebuilds the playing stream when they changed.
+static BOOL gRBNBusy;      // RoleBusNative.m
+static NSString *gMuteSig, *gMuteProj; static BOOL gMutePending;
+static void rbg_muteLook(BOOL edit) {
+    id root = gEnabled ? rbm_root() : nil; NSString *proj = root ? seqKeyOf(root) : nil; if (!proj) { gMuteSig = gMuteProj = nil; return; }
+    NSArray *mixes = findBusClips(root); NSMutableArray *off = [NSMutableArray array];
+    for (NSDictionary *c in mixes) if (!clipOn(c[@"clip"])) [off addObject:busKeyOfClip(c[@"clip"]) ?: @"?"];
+    [off sortUsingSelector:@selector(compare:)];
+    NSString *sig = [NSString stringWithFormat:@"%lu|%@", (unsigned long)mixes.count, [off componentsJoinedByString:@","]];
+    BOOL sameSet = [proj isEqual:gMuteProj] && [[gMuteSig componentsSeparatedByString:@"|"].firstObject isEqual:[sig componentsSeparatedByString:@"|"].firstObject];
+    BOOL changed = sameSet && ![sig isEqual:gMuteSig]; gMuteSig = sig; gMuteProj = proj;
+    if (edit && changed && rbm_rebuild()) rb_log(@"mute: changed while playing, stream rebuilt (%@)", sig);
+}
+static void rbg_muteSoon(void) {
+    if (gMutePending || !gEnabled) return; gMutePending = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{ gMutePending = NO; if (gOwnEdit || gEnforcing || gRBNBusy) return; @try { rbg_muteLook(YES); } @catch (id e) { rb_log(@"mute look exception %@", e); } });
+}
+static void rbg_pollMixes(void) { if (!gOwnEdit && !gEnforcing && !gMutePending) @try { rbg_muteLook(NO); } @catch (id e) {}
+    id root = rbm_root(); if (!root || !gEnabled || gEnforcing || gEnfPending) return; rbg_sanitizeMixes(root); if (findBusClips(root).count && rbg_mixViolation(root)) rbg_scheduleEnforce(); }      // v307: undo does not close an undo group, so a stale mix length is also noticed by the poll
 static void rbg_installObservers(void) {
-    [[NSNotificationCenter defaultCenter] addObserverForName:NSUndoManagerDidCloseUndoGroupNotification object:nil queue:nil usingBlock:^(NSNotification *n) { if (rbIsProjectUndo(n)) rbg_scheduleEnforce(); }];   // not on undo/redo: user undo must be able to walk back
+    [[NSNotificationCenter defaultCenter] addObserverForName:NSUndoManagerDidCloseUndoGroupNotification object:nil queue:nil usingBlock:^(NSNotification *n) { if (rbIsProjectUndo(n)) { rbg_scheduleEnforce(); rbg_muteSoon(); } }];   // not on undo/redo: user undo must be able to walk back
+    for (NSString *un in @[NSUndoManagerDidUndoChangeNotification, NSUndoManagerDidRedoChangeNotification])
+        [[NSNotificationCenter defaultCenter] addObserverForName:un object:nil queue:nil usingBlock:^(NSNotification *n) { if (rbIsProjectUndo(n)) rbg_muteSoon(); }];
 }
 
 // ---- mix clips cannot be deleted by the user; only Hide removes them ----
@@ -311,7 +332,9 @@ static void rbg_installDeleteGuard(void) {
 }
 
 // ---- fader / pan rules (v214): absolute level unless the strip is armed ----
-static NSMutableSet *gArmed;
+// Armed strips belong to the open project: role ids are shared between projects (Master always), so a strip armed in one must not write keys in the next.
+static char gArmedKey;
+static NSMutableSet *rbg_armedSet(id root) { return root ? objc_getAssociatedObject(root, &gArmedKey) : nil; }
 static NSString *rbg_armKey(NSString *role) { id root = rbm_root(); NSString *u = root ? rbm_resolve(root, role) : nil; return u ?: role; }
 static BOOL rbg_playing(void) { @try { return bool0(activeTimeline(), "isPlaying"); } @catch (id e) { return NO; } }
 static NSString *rbg_shiftLevel(id st, double deltaDB) {
@@ -372,10 +395,11 @@ static void rbg_liveKeysSoon(NSString *role) {      // coalesced: one redraw per
 }
 static NSString *rbg_lkProbe(id s, SEL c, int mode) { return RBM_ON_MAIN(({ if (mode >= 0) gLKMode = mode; [NSString stringWithFormat:@"liveKeys mode=%d runs=%ld layerCalls=%ld", gLKMode, gLKRuns, gLKLayers]; })); }
 @implementation RBBusModel (RBGuard)
-+ (BOOL)isArmedForRole:(NSString *)role { return [gArmed containsObject:rbg_armKey(role)]; }
++ (BOOL)isArmedForRole:(NSString *)role { NSSet *a = rbg_armedSet(rbm_root()); return a.count && role.length && [a containsObject:rbg_armKey(role)]; }
 + (void)setArmed:(BOOL)on forRole:(NSString *)role {
-    if (!gArmed) gArmed = [NSMutableSet set];
-    if (on) [gArmed addObject:rbg_armKey(role)]; else [gArmed removeObject:rbg_armKey(role)];
+    id root = rbm_root(); if (!root || !role.length) return;
+    NSMutableSet *a = rbg_armedSet(root); if (!a) { a = [NSMutableSet set]; objc_setAssociatedObject(root, &gArmedKey, a, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    if (on) [a addObject:rbg_armKey(role)]; else [a removeObject:rbg_armKey(role)];
     [[NSNotificationCenter defaultCenter] postNotificationName:@"RBBusModelDidChangeNotification" object:nil];
 }
 + (NSString *)faderSetDB:(double)dB currentDB:(double)cur forRole:(NSString *)role {

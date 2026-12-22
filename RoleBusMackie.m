@@ -12,7 +12,7 @@ __asm__(".linker_option \"-framework\", \"CoreMIDI\"");      // no extra flag ne
 
 static NSString *const kMCKey = @"RBSurfaceName", *const kMCPort = @"CommandPost Mackie Control";
 static MIDIClientRef gMCClient; static MIDIPortRef gMCIn, gMCOut; static MIDIEndpointRef gMCSrc, gMCDst;
-static BOOL gMCOn, gMCOnline, gMCHasTouch; static uint8_t gMCDev = 0x14;
+static BOOL gMCOn, gMCOnline, gMCHasTouch, gMCShift; static uint8_t gMCDev = 0x14;
 static CFAbsoluteTime gMCAt, gMCQueryT, gMCMeterT, gMCMsgT; static int gMCOffset, gMCCount; static NSString *gMCMsg;
 typedef struct { int sent, raw; BOOL touch, block; CFAbsoluteTime sentT, moveT, panT; int ring; double pan; } MCSlot;
 static MCSlot gMC[9]; static NSString *gMCUid[9], *gMCHeld[9], *gMCSel; static int gMCLed[128]; static BOOL gMCDigits; static char gMCLcd[112];
@@ -56,13 +56,17 @@ static NSString *mc_short(NSString *n) {        // "Dialogue" -> "Dialog", "Dial
 }
 static void mc_endTouch(int i) { if (gMCHeld[i]) { NSString *u = gMCHeld[i]; gMCHeld[i] = nil; rr_handle(@"level", @{ @"strip": u, @"phase": @"end" }); } }
 static void mc_bank(int to) {
+    mc_forget();      // CommandPost's bridge drops what it knows of every strip on each bank or channel press, even at the edge
     if (to < 0) to = 0; if (to >= gMCCount) to = MAX(0, gMCCount - 1); if (to == gMCOffset) return;
     for (int i = 0; i < 8; i++) { if (gMC[i].touch) { mc_endTouch(i); gMC[i].block = YES; } gMC[i].sent = -1; }      // a held fader now belongs to another strip: wait for a new touch
     gMCOffset = to; rb_log(@"surface: strips from %d", to + 1);
 }
 static int mc_meter(double lin) { double d = lin > 0 ? 20 * log10(lin) : -200; if (d >= 0) return 14; if (d < -60) return 0; return d >= -20 ? (int)(12 + floor(d / 2.5) * 0.75) : (int)(6 - floor((-20 - d) / 8)); }
+static NSArray *gMCStrips;      // uids of the strips (without Master) in screen order
 static void mc_select(NSString *u) {
-    if (!u || [u isEqual:gMCSel]) return; gMCSel = [u copy]; for (int n = 0x4A; n <= 0x4F; n++) gMCLed[n] = -1;      // the automation lights belong to the selected strip: report them again
+    if (!u || [u isEqual:gMCSel]) return;
+    NSUInteger at = gMCStrips ? [gMCStrips indexOfObject:u] : NSNotFound; if (at != NSNotFound && ((int)at < gMCOffset || (int)at >= gMCOffset + 8)) mc_bank((int)at / 8 * 8);      // a single-fader surface can only follow a strip that is in the bank
+    gMCSel = [u copy]; for (int n = 0x4A; n <= 0x4F; n++) gMCLed[n] = -1;      // the automation lights belong to the selected strip: report them again
     for (int i = 0; i < 8; i++) if ([gMCUid[i] isEqual:u]) { gMC[i].sent = -1; memset(gMCLcd + i * 7, 0, 7); memset(gMCLcd + 56 + i * 7, 0, 7); }      // name, value and fader again with the new Select light
 }
 static void mc_followTimeline(NSSet *have) {      // a clip picked in the timeline selects its subrole's (or role's) strip; a mix clip its own
@@ -79,12 +83,17 @@ static void mc_followTimeline(NSSet *have) {      // a clip picked in the timeli
 static void mc_refresh(NSArray *order, NSDictionary *cur) {      // 20 times a second from rr_poll; order nil = nothing to mix here
     if (!gMCOn) return;
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-    if (!gMCOnline) { if (now - gMCQueryT > 5) mc_query(); if (now - gMCAt < 1.5) return; }      // surfaces that never answer the query still get the state
+    if (!gMCOnline) { if (now - gMCQueryT > 5) { gMCDev = gMCDev == 0x14 ? 0x10 : 0x14; mc_query(); } if (now - gMCAt < 1.5) return; }      // surfaces that never answer the query still get the state
     char lcd[112]; memset(lcd, ' ', 112);
     NSMutableArray *st = [NSMutableArray array]; for (NSDictionary *s in order) if (![s[@"kind"] isEqual:@"master"]) [st addObject:s];
-    gMCCount = (int)st.count; if (gMCOffset >= gMCCount) gMCOffset = 0;
+    gMCStrips = [st valueForKey:@"uid"]; gMCCount = (int)st.count; if (gMCOffset >= gMCCount) gMCOffset = 0;
     if (st.count) { static int tick; NSSet *have = [NSSet setWithArray:[st valueForKey:@"uid"]]; if (tick++ % 4 == 0) mc_followTimeline(have); if (![have containsObject:gMCSel]) mc_select(st[0][@"uid"]); }
+    // First, because CommandPost ignores fader positions until these lamps say "pan" and "no flip".
+    for (int n = 0x28; n <= 0x2D; n++) mc_led(n, n == 0x2A ? 0x7F : 0);               // V-Pots = pan
+    mc_led(0x32, 0); mc_led(0x33, 0);                                                 // no flip, no global view: faders are strip levels
+    if (!gMCDigits) { gMCDigits = YES; mc_3(0xB0, 0x4B, 'P' & 0x3F); mc_3(0xB0, 0x4A, 'N' & 0x3F); }
     BOOL playing = rr_playing(), meters = playing && now - gMCMeterT > 0.1; if (meters) gMCMeterT = now;
+    static BOOL wasPlaying; if (wasPlaying && !playing) for (int i = 0; i < 8; i++) { uint8_t d[2] = { 0xD0, i << 4 }; mc_send(d, 2); } wasPlaying = playing;      // stopped: meters to zero
     for (int i = 0; i < 9; i++) {
         NSDictionary *s = i == 8 ? order.firstObject : gMCOffset + i < gMCCount ? st[gMCOffset + i] : nil; NSString *u = s[@"uid"]; NSDictionary *v = u ? cur[u] : nil; MCSlot *m = &gMC[i];
         if (!(u == gMCUid[i] || [u isEqual:gMCUid[i]])) { if (m->touch) { mc_endTouch(i); m->block = YES; } gMCUid[i] = u; m->sent = -1; m->pan = [v[@"pan"] doubleValue]; m->panT = 0; }
@@ -106,9 +115,6 @@ static void mc_refresh(NSArray *order, NSDictionary *cur) {      // 20 times a s
     BOOL armed = NO; for (NSDictionary *v in cur.allValues) if ([v isKindOfClass:[NSDictionary class]] && [v[@"arm"] boolValue]) armed = YES;
     mc_led(0x5B, 0); mc_led(0x5C, 0); mc_led(0x5F, 0); mc_led(0x5E, playing ? 0x7F : 0); mc_led(0x5D, playing ? 0 : 0x7F);
     for (int n = 0x4A; n <= 0x4F; n++) mc_led(n, n == 0x4D && armed ? 0x7F : 0);      // automation: Touch = a strip is armed
-    for (int n = 0x28; n <= 0x2D; n++) mc_led(n, n == 0x2A ? 0x7F : 0);               // V-Pots = pan
-    mc_led(0x32, 0); mc_led(0x33, 0);                                                 // no flip, no global view: faders are strip levels
-    if (!gMCDigits) { gMCDigits = YES; mc_3(0xB0, 0x4B, 'P' & 0x3F); mc_3(0xB0, 0x4A, 'N' & 0x3F); }
     if (!order) { memset(lcd, ' ', 112); mc_put(lcd, 0, 55, @"Roles Based Mixer"); mc_put(lcd, 56, 55, rr_blocked()); }
     else if (gMCMsg && now - gMCMsgT < 2) { memset(lcd + 56, ' ', 56); mc_put(lcd, 56, 55, gMCMsg); }
     mc_lcd(lcd);
@@ -139,11 +145,13 @@ static void mc_note(int n, BOOL on) {
         else { m->touch = NO; m->block = NO; m->sent = -1; m->moveT = 0; mc_endTouch(i); }      // sent = -1: the motor must be told to hold the new position
         return;
     }
-    if (!on) return;
+    if (n == 0x46) { gMCShift = on; return; }
+    if (!on || gMCShift) return;      // Shift + Rec is Input Monitor in CommandPost, not arm
     if (n < 0x18) { NSString *u = gMCUid[n & 7]; if (u) mc_do(n < 8 ? @"arm" : n < 16 ? @"solo" : @"mute", @{ @"strip": u }); }
     else if (n < 0x20) { NSString *u = gMCUid[n & 7]; if (u && ![u isEqual:gMCSel]) { mc_select(u); if (gRBXMixView) ((void(*)(id,SEL,id))objc_msgSend)(gRBXMixView, @selector(pinSel:), u); } }
     else if (n < 0x28) { NSString *u = gMCUid[n & 7]; if (u) mc_do(@"pan", @{ @"strip": u, @"pan": @0 }); }
-    else if (n == 0x2E) mc_bank(gMCOffset - 8); else if (n == 0x2F) { if (gMCOffset + 8 < gMCCount) mc_bank(gMCOffset + 8); }
+    else if ((n >= 0x28 && n <= 0x2D) || n == 0x32) mc_forget();      // assignment / flip: the mode stays, say so again
+    else if (n == 0x2E) mc_bank(gMCOffset - 8); else if (n == 0x2F) mc_bank(gMCOffset + 8 < gMCCount ? gMCOffset + 8 : gMCOffset);
     else if (n == 0x30) mc_bank(gMCOffset - 1); else if (n == 0x31) mc_bank(gMCOffset + 1);
     else if (n == 0x5E) mc_play(YES); else if (n == 0x5D) mc_play(NO);
     else if (n == 0x51 && !rr_blocked()) { rr_closeGroup(YES); [RBBusModel undo]; }
@@ -218,7 +226,7 @@ static void mc_connect(void) {      // (re)connect to the chosen surface; called
     if (gMCOn && s == gMCSrc && d == gMCDst) return;
     mc_drop(NO);
     if (!s) { if (want) rb_log(@"surface: '%@' is not connected", want); return; }
-    gMCSrc = s; gMCDst = d; gMCHasTouch = NO; gMCDev = 0x14; gMCOffset = 0; gMCAt = CFAbsoluteTimeGetCurrent(); mc_forget();
+    gMCSrc = s; gMCDst = d; gMCHasTouch = gMCShift = NO; gMCDev = 0x14; gMCOffset = 0; gMCAt = CFAbsoluteTimeGetCurrent(); mc_forget();
     for (int i = 0; i < 9; i++) { gMC[i].raw = 0; gMC[i].sentT = gMC[i].moveT = 0; gMC[i].block = NO; }
     MIDIPortConnectSource(gMCIn, s, NULL); gMCOn = YES; rb_log(@"surface: '%@' opened%@", want, d ? @"" : @" (no output port: controls work, no feedback)");
     mc_query(); rr_startTimer();
