@@ -1463,6 +1463,7 @@ static void rbx_setSubsHidden(NSString *uid, BOOL h) {
     if (!uid) return; NSMutableArray *a = [[[NSUserDefaults standardUserDefaults] arrayForKey:kRBXSubsHiddenKey] mutableCopy] ?: [NSMutableArray array];
     [a removeObject:uid]; if (h) [a addObject:uid]; [[NSUserDefaults standardUserDefaults] setObject:a forKey:kRBXSubsHiddenKey];
 }
+static void mc_select(NSString *u);      // RoleBusMackie.m: the strip a single-fader surface follows
 @implementation RBMixerView {
     NSScrollView *_listScroll, *_stripScroll; RBMixerListView *_list; RBMixerDoc *_doc; NSMutableArray *_strips; NSString *_sig; double _lastT; BOOL _dirty; NSInteger _tab;
     NSString *_selSig, *_pinUID; CFAbsoluteTime _selT;      // v611: selection -> bus highlight
@@ -1726,7 +1727,7 @@ static const CGFloat kRBXMasterBoxW = 8 + 72 + kRBXDivGap;
 // v611: the bus of each selected timeline clip gets a white outline (its parent role a soft one); the mixer scrolls to it.
 // A clip on a subrole lights that subrole's strip (its role strip when the subrole strips are folded); a mix clip lights its own bus.
 // A click on a strip's name plate pins that strip until the timeline selection changes (click it again to unpin).
-- (void)pinSel:(NSString *)uid { _pinUID = [_pinUID isEqual:uid] ? nil : uid; _selSig = nil; [self refreshSelection]; }
+- (void)pinSel:(NSString *)uid { mc_select(uid); _pinUID = [_pinUID isEqual:uid] ? nil : uid; _selSig = nil; [self refreshSelection]; }
 - (void)refreshSelection {
     id tl = activeTimeline(); NSArray *sel = nil;
     @try { if (!bool0(tl, "hasSelection")) sel = @[]; else { id x = msg0(tl, "selectedItems"); if ([x isKindOfClass:[NSArray class]]) sel = [x copy]; else if ([x respondsToSelector:@selector(allObjects)]) sel = [x allObjects]; } } @catch (id e) {}      // hasSelection NO = nothing picked (FCP then reports the clip under the playhead; not a selection)

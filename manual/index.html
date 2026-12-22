@@ -29,7 +29,7 @@ footer{margin-top:60px;color:var(--dim);font-size:13px}
 <a href="#what">What it does</a><a href="#start">Getting started</a><a href="#mixes">Role mixes in the timeline</a>
 <a href="#roles">Controls in the Roles list</a><a href="#subroles">Subrole mixes</a><a href="#mixer">The Role Mixer</a>
 <a href="#strip">A channel strip</a><a href="#auto">Writing level automation</a><a href="#effects">Effects</a>
-<a href="#layout">Mixer layout</a><a href="#styles">Mixing styles</a><a href="#export">Export, duplicates and where settings live</a>
+<a href="#layout">Mixer layout</a><a href="#styles">Mixing styles</a><a href="#hardware">Hardware faders</a><a href="#export">Export, duplicates and where settings live</a>
 <a href="#native">Convert to Native Mix</a><a href="#off">Switching it off</a><a href="#keys">Shortcuts</a><a href="#notes">Good to know</a></nav>
 
 <h2 id="what">What it does</h2>
@@ -60,6 +60,7 @@ footer{margin-top:60px;color:var(--dim);font-size:13px}
 <tr><td>Hide / Show Clips</td><td>Hides every clip so only the mixes are left (view only, nothing is edited).</td></tr>
 <tr><td>Show / Hide Role Mixer <span class="k">⌘8</span></td><td>Opens or closes the mixer pane.</td></tr>
 <tr><td>Mixing Style</td><td>Parakeet Mode or Marcus Mode, see <a href="#styles">Mixing styles</a>.</td></tr>
+<tr><td>Control Surface</td><td>Chooses the hardware faders that drive the mixer, see <a href="#hardware">Hardware faders</a>. Off to start with.</td></tr>
 <tr><td>Show Clips with Role Mixes</td><td>On: Show Role Mixes keeps your clips visible. Off: it shows only the mixes.</td></tr>
 <tr><td>Roles Based Mixer Enabled</td><td>Turns the plugin on or off (same as the toolbar button).</td></tr>
 <tr><td>Convert to Native Mix…</td><td>Makes a copy that plays the same mix in Final Cut without the plugin: it builds the compound clips for you and puts the busses on their audio role components.</td></tr>
@@ -144,6 +145,25 @@ footer{margin-top:60px;color:var(--dim);font-size:13px}
 <li><b>Marcus Mode</b>, after Marcus Moore's "Roles Redux". Show Role Mixes focuses the Master Mix; role mixes always stay full height while their clips shrink; Focus on a role opens its clips. Subrole mixes are turned on per subrole with the mix button in the Roles list, or all at once with Option-click.</li>
 </ul>
 
+<h2 id="hardware">Hardware faders</h2>
+<p>The mixer can be driven by a control surface that speaks <b>Mackie Control</b>. It is off until you choose a surface in <b>Splices &gt; Roles Based Mixer &gt; Control Surface</b>.</p>
+<ul>
+<li><b>A surface with a Mackie Control mode:</b> switch it to that mode (not HUI), connect it and choose it in the menu.</li>
+<li><b>Any surface CommandPost 3 supports:</b> in CommandPost, turn on <b>Settings &gt; Control Surfaces &gt; DAW Bridge</b> with Protocol set to <b>Mackie Control</b>, and quit Logic Pro. Choose <b>CommandPost Mackie Control</b> in the menu here. Then assign the <b>DAW Bridge</b> actions to your device in CommandPost, under <b>All Applications</b> or <b>Final Cut Pro</b>.</li>
+</ul>
+<table>
+<tr><th>Control</th><th>Does</th></tr>
+<tr><td>Faders 1–8</td><td>The mixer's strips from left to right, without Master</td></tr>
+<tr><td>Fader 9</td><td>Master</td></tr>
+<tr><td>Knobs</td><td>Pan. Press = centre.</td></tr>
+<tr><td>Rec / Solo / Mute</td><td>Arm / solo / mute</td></tr>
+<tr><td>Select</td><td>The strip a single-fader device controls. It also follows the clip you pick in the timeline, or a strip's name plate you click.</td></tr>
+<tr><td>Bank / Channel</td><td>Move by 8 strips / 1 strip</td></tr>
+<tr><td>Play, Stop, Undo</td><td>The same in Final Cut Pro</td></tr>
+</table>
+<p>Motorized faders, button lights, meters and the display follow the mixer, and one fader move is one undo step. If the role mixes are hidden, moving a fader shows them first. The faders use the mixer's own scale, so dB marks printed on the hardware won't match exactly.</p>
+<p>Tested with CommandPost 3.2.3 and simulated surfaces, not yet with physical hardware.</p>
+
 <h2 id="export">Export, duplicates and where settings live</h2>
 <ul>
 <li><b>Share</b> renders the busses, shown or hidden: full mix and role stems (each stem gets its own busses; the Master bus is only in the full mix).</li>
@@ -158,7 +178,7 @@ footer{margin-top:60px;color:var(--dim);font-size:13px}
 
 <h2 id="off">Switching it off</h2>
 <ul>
-<li>Click the toolbar button, or untick <b>Roles Based Mixer Enabled</b>. Playback and export are dry, the mix components stay in place, all edit guards are off, and the mixer closes. Turn it back on to resume.</li>
+<li>Click the toolbar button, or untick <b>Roles Based Mixer Enabled</b>. Playback and export are dry, the mix components are taken out of the timeline with their settings saved, all edit guards are off, and the mixer closes. Turn it back on to resume.</li>
 <li>To stop it loading at all: quit Final Cut Pro and move the plugin folder to <code>~/Library/Application Support/SpliceKit/plugins-disabled/</code>.</li>
 <li>To uninstall: quit Final Cut Pro and delete the plugin folder. Settings stored in libraries are harmless.</li>
 </ul>

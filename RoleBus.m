@@ -1949,6 +1949,8 @@ static void rbw_pollLog(id s, SEL c, BOOL on) { gPollLog = on; }
 #include "RoleBusOverlay.m"
 #include "RoleBusGraphGuard.m"
 #include "RoleBusHover.m"
+#include "RoleBusRemote.m"
+#include "RoleBusMackie.m"
 
 // gWantMeters: true while a view that shows meters is on screen (mixer pane, a Roles-index accessory, a role lane) -> engine builds a child per audio role
 static void rb_restoreMixerSoon(void) {     // restore the mixer pane the way the user left it (NSUserDefaults RBMixerWanted, default ON)
@@ -1962,7 +1964,7 @@ static void rb_startWantPoll(void) {
     t = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *tm) {
         if (gRBNBusy) return;      // 2026-12-05: Convert to Native Mix is rebuilding the copy; no plugin upkeep in the middle of it
         @try {
-            BOOL want = gEnabled && ([[RBMixerCtl shared] mixerOn] || (rbRowFaderOn() && [[RBRoleCtl shared] all].count > 0) || [RBLane shownRoles].count > 0);
+            BOOL want = gEnabled && (rr_wantsMeters() || [[RBMixerCtl shared] mixerOn] || (rbRowFaderOn() && [[RBRoleCtl shared] all].count > 0) || [RBLane shownRoles].count > 0);
             if (want != gWantMeters) { gWantMeters = want; rb_log(@"wantMeters=%d", want); if (rbm_root()) rbm_rebuild(); }
             if (gEnabled) rbdup_samePoll();      // before the idle check: a moved Native Mix copy only becomes "native" once its file is there
             static BOOL idleWas; BOOL idle = gEnabled && rb_idleHere(); if (idle != idleWas) { idleWas = idle; rb_log(@"poll: %@", idle ? @"idle (Native Mix project or inside a compound clip)" : @"active again"); }
@@ -1974,7 +1976,7 @@ static void rb_startWantPoll(void) {
 }
 static void rb_boot(void);
 // Entry for SpliceKit's plugin loader. The constructor below boots as soon as the dylib is mapped (hand-loaded test builds only call dlopen); rb_boot runs once whichever comes first.
-__attribute__((visibility("default"))) void SpliceKitPlugin_init(void *api) { rb_boot(); }
+__attribute__((visibility("default"))) void SpliceKitPlugin_init(void *api) { rb_boot(); if (gOrigNew) rr_register(api); }      // gOrigNew: this copy is the one that is running
 __attribute__((constructor)) static void rb_init(void) { rb_boot(); }
 // v628 (2026-11-28): log thrown Objective-C exceptions (name, reason, top of stack) to ~/Library/Logs/RolesBasedMixer/rb.log, at most 50 per session.
 // FCP aborts on some caught exceptions (FFApplicationHandleExceptionThatShouldNotBeIgnored) without saying why; this records it.
@@ -2045,6 +2047,7 @@ static void rb_boot(void) {
     class_replaceMethod(meta, SEL_("rb_setMasterBus:"), (IMP)c_setMasterBus, "v@:B");
     class_replaceMethod(meta, SEL_("rb_setAllMeters:"), (IMP)c_setAllMeters, "v@:B");
     class_replaceMethod(meta, SEL_("rb_setIgnoreStacks:"), (IMP)c_setIgnoreStacks, "v@:B");
+    class_replaceMethod(meta, SEL_("rb_mc_choose:"), (IMP)mc_tChoose, "@@:@"); class_replaceMethod(meta, SEL_("rb_mc_status"), (IMP)mc_tStatus, "@@:");
     rbd_registerTestAccessors(meta); ov_registerTestAccessors(meta); gg_registerTestAccessors(meta); rbh_registerTestAccessors(meta); rbst_registerTestAccessors(meta); rbsw_registerTestAccessors(meta);
 #endif
     gOrigAdjust = (void *(*)(id, SEL, id))method_getImplementation(ma);
@@ -2061,7 +2064,7 @@ static void rb_boot(void) {
     if (mm) { gOrigMD5 = (RBMD5(*)(id,SEL,int))method_getImplementation(mm); method_setImplementation(mm, (IMP)rb_audioMD5); }
     gOrigNew = (void *(*)(id, SEL, void *, id))method_getImplementation(mn);
     method_setImplementation(mn, (IMP)rb_newStream);
-    dispatch_async(dispatch_get_main_queue(), ^{ installMenu(); installWaveObserver(); rb_startWantPoll(); rb_restoreMixerSoon(); });
+    dispatch_async(dispatch_get_main_queue(), ^{ installMenu(); mc_connect(); installWaveObserver(); rb_startWantPoll(); rb_restoreMixerSoon(); });
     booted = YES;
     rb_log(@"RoleBus loaded: hooks installed, mix class %@", gMixClass);
 }

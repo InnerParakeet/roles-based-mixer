@@ -1,3 +1,4 @@
+static NSMenuItem *mc_menuItem(void);      // RoleBusMackie.m
 // ---- menu: SpliceKit's "Splices" menu > Role Bus (v264+) ----
 // Items: Show/Hide Role Mixes (ctrl-opt-B), Show/Hide Role Mixer, [x] Role Bus Enabled (NSUserDefaults RBEnabled, default ON).
 static NSString *doToggleUser(void);
@@ -115,7 +116,7 @@ static void rb_buildMenu(NSMenu *host) {
     { NSMenu *sm = [[NSMenu alloc] initWithTitle:@"Mixing Style"]; sm.autoenablesItems = YES;
         NSMenuItem *s0 = [[NSMenuItem alloc] initWithTitle:@"Parakeet Mode" action:SEL_("rbStyle:") keyEquivalent:@""]; s0.tag = 0; s0.target = target; s0.toolTip = @"Role mixes follow Focus like any clip. Option-click on Show Role Mixes switches between the role mixes and the subrole mixes."; [sm addItem:s0];
         NSMenuItem *s1 = [[NSMenuItem alloc] initWithTitle:@"Marcus Mode" action:SEL_("rbStyle:") keyEquivalent:@""]; s1.tag = 1; s1.target = target; s1.toolTip = @"Role mixes always stay full height above their clips; Focus opens a role's clips. Subrole mixes are turned on per subrole in the Roles list, or all at once with Option-click."; [sm addItem:s1];
-        NSMenuItem *st = [[NSMenuItem alloc] initWithTitle:@"Mixing Style" action:nil keyEquivalent:@""]; st.submenu = sm; [sub addItem:[NSMenuItem separatorItem]]; [sub addItem:st]; }
+        NSMenuItem *st = [[NSMenuItem alloc] initWithTitle:@"Mixing Style" action:nil keyEquivalent:@""]; st.submenu = sm; [sub addItem:[NSMenuItem separatorItem]]; [sub addItem:st]; [sub addItem:mc_menuItem()]; }
     if (rbExtrasOn()) { [sub addItem:[NSMenuItem separatorItem]];
     NSMenuItem *p1 = [[NSMenuItem alloc] initWithTitle:@"Show Clips with Role Mixes" action:SEL_("rbShowClipsPref:") keyEquivalent:@""]; p1.target = target; p1.toolTip = @"On: Show Role Mixes keeps the clips in the timeline. Off: it shows the mixes only."; [sub addItem:p1]; }
     [sub addItem:[NSMenuItem separatorItem]];

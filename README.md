@@ -27,6 +27,30 @@ The installer downloads `RolesBasedMixer.zip` from the [latest release](https://
 
 On first launch the plugin writes a 2-hour silent audio file (~3 MB) to `~/Library/Application Support/RoleBus/BusSilence.m4a`; the mix clips are made from it. Only one copy of the plugin runs at a time: if it is installed twice (for example on its own and inside a SpliceKit build), the second copy stays off.
 
+## Hardware faders (new in 1.2.0)
+The mixer can be driven by a control surface that speaks **Mackie Control**. Nothing extra to install, and it is off until you choose a surface.
+
+**A surface with a Mackie Control mode:** switch it to that mode (not HUI), connect it, then choose it in **Splices > Roles Based Mixer > Control Surface**.
+
+**Any surface [CommandPost](https://commandpost.io) 3 supports:**
+1. In CommandPost, open **Settings > Control Surfaces > DAW Bridge**, turn it on and set Protocol to **Mackie Control**. Quit Logic Pro, so the two don't share the bridge.
+2. In Final Cut Pro, choose **Splices > Roles Based Mixer > Control Surface > CommandPost Mackie Control**.
+3. On your device's page in CommandPost, assign the **DAW Bridge** actions (Set Track Fader, Toggle Track Mute, Next Track and so on) under **All Applications** or **Final Cut Pro**. CommandPost's own Starter Layout only covers Logic Pro and Pro Tools.
+
+| Control | Does |
+|---|---|
+| Faders 1-8 | The mixer's strips from left to right, without Master |
+| Fader 9 | Master |
+| Knobs | Pan (press = centre) |
+| Rec / Solo / Mute | Arm / solo / mute |
+| Select | The strip a single-fader device controls. Also follows the clip you pick in the timeline. |
+| Bank / Channel | Move by 8 strips / 1 strip |
+| Play, Stop, Undo | The same in Final Cut Pro |
+
+Motorized faders, button lights, meters and the display follow the mixer. One fader move is one undo step. The faders use the mixer's own scale, so dB marks printed on the hardware won't match exactly.
+
+**Please note:** this has been tested with CommandPost 3.2.3 and with simulated surfaces, not yet with physical hardware. If you try it with a real surface, [tell us how it went](https://github.com/InnerParakeet/roles-based-mixer/issues/new?template=problem.yml).
+
 ## Something not working?
 [Report a problem](https://github.com/InnerParakeet/roles-based-mixer/issues/new?template=problem.yml) (needs a free GitHub account). Please include:
 - What you did, what you expected, and what happened instead.
