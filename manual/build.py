@@ -133,6 +133,7 @@ BODY = f"""
 <tr><td>Roles Based Mixer Enabled</td><td>Turns the plugin on or off (same as the toolbar button).</td></tr>
 <tr><td>Convert to Native Mix…</td><td>Makes a copy that plays the same mix in Final Cut without the plugin: it builds the compound clips for you and puts the busses on their audio role components.</td></tr>
 <tr><td>Roles Based Mixer Help</td><td>Opens this manual.</td></tr>
+<tr><td>CommandPost Setup Help</td><td>Opens this manual at <a href="#hardware">Hardware faders</a>.</td></tr>
 </table>
 
 <h2 id="mixes">Role mixes in the timeline</h2>
@@ -334,4 +335,6 @@ out = f"""<!DOCTYPE html>
 <body><main>{BODY}</main></body></html>
 """
 open(os.path.join(HERE, 'index.html'), 'w').write(out)
+# the CommandPost Setup Help menu item opens this page: it jumps to the Hardware faders section
+open(os.path.join(HERE, 'hardware.html'), 'w').write('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Hardware faders</title><meta http-equiv="refresh" content="0;url=index.html#hardware"></head><body><a href="index.html#hardware">Hardware faders</a></body></html>\n')
 print('wrote', os.path.join(HERE, 'index.html'))

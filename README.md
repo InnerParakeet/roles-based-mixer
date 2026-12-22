@@ -62,7 +62,7 @@ To rule the mixer out, untick **Splices > Roles Based Mixer > Roles Based Mixer 
 Needs the Xcode command line tools (`xcode-select --install`). Quit Final Cut Pro first, then run `tools/install.sh` (builds and installs; `tools/install.sh build` only builds). `tools/package.sh` makes the release zip in `build/dist/`.
 
 ## Where things are
-- Manual: `manual/index.html` in this folder, or **Splices > Roles Based Mixer > Roles Based Mixer Help**.
+- Manual: `manual/index.html` in this folder, or **Splices > Roles Based Mixer > Roles Based Mixer Help**. **CommandPost Setup Help** next to it opens the hardware steps.
 - Menu: **Splices > Roles Based Mixer** > Show/Hide Role Mixes (ctrl-opt-B), Show/Hide Role Mixer (cmd-8), Roles Based Mixer Enabled. The toolbar button (sliders icon) is the same on/off switch.
 - Saved busses live inside each library: `<Library>.fcpbundle/__RoleBus/`. Silent media: `~/Library/Application Support/RoleBus/`.
 - Log: `~/Library/Logs/RolesBasedMixer/rb.log`.

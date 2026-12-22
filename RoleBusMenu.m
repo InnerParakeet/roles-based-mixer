@@ -10,16 +10,19 @@ static void menuMasterRight(id self, SEL _cmd, id sender) {      // v617: Master
     BOOL v = !rbx_masterRight(); [[NSUserDefaults standardUserDefaults] setBool:v forKey:kRBXMasterRightKey]; rb_log(@"menu: Master Strip on Right=%d", v);
     RBMixerView *mv = gRBXMixView; [mv layoutAll]; mv.needsDisplay = YES; }
 // 2026-12-13: Vertical Layout menu item removed (Brian); the mixer header's View menu still switches Beside / Below the Viewer.
-// Help: opens manual/index.html next to the installed dylib (plugin folder), else the README.
-static void menuHelp(id self, SEL _cmd, id sender) {
+// Help: opens manual/index.html next to the installed dylib (plugin folder), else the README. "CommandPost Setup Help" (tag 1) opens manual/hardware.html,
+// which jumps to the Hardware faders section (macOS drops the #part of a file URL when it hands it to the browser).
+static void menuHelp(id self, SEL _cmd, NSMenuItem *sender) {
+    BOOL hw = [sender isKindOfClass:[NSMenuItem class]] && sender.tag == 1;
     Dl_info di; NSString *dir = nil;
     if (dladdr((const void *)&menuHelp, &di) && di.dli_fname) dir = [[NSString stringWithUTF8String:di.dli_fname] stringByDeletingLastPathComponent];
     NSString *man = [dir stringByAppendingPathComponent:@"manual/index.html"], *readme = [dir stringByAppendingPathComponent:@"README.md"];
     NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *hwp = [dir stringByAppendingPathComponent:@"manual/hardware.html"]; if (hw && [fm fileExistsAtPath:hwp]) man = hwp;
     NSString *open = [fm fileExistsAtPath:man] ? man : ([fm fileExistsAtPath:readme] ? readme : nil);
     rb_log(@"menu: Help -> %@", open ?: @"(no manual found)");
     if (open) [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:open]];
-    else [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"https://github.com/InnerParakeet/roles-based-mixer#readme"]];      // built without the manual folder (e.g. inside SpliceKit)
+    else [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:hw ? @"https://github.com/InnerParakeet/roles-based-mixer#hardware-faders-needs-commandpost" : @"https://github.com/InnerParakeet/roles-based-mixer#readme"]];      // built without the manual folder (e.g. inside SpliceKit)
 }
 static void menuStyle(id self, SEL _cmd, NSMenuItem *sender) { BOOL single = sender.tag == 1; dispatch_async(dispatch_get_main_queue(), ^{ rbsw_setStyle(single); }); }      // 2026-11-30: Mixing Style (RoleBusSingle.m)
 static void menuNative(id self, SEL _cmd, id sender) { rbn_menuAction(); }
@@ -124,6 +127,7 @@ static void rb_buildMenu(NSMenu *host) {
     { NSMenuItem *nv = [[NSMenuItem alloc] initWithTitle:@"Convert to Native Mix…" action:SEL_("rbNative:") keyEquivalent:@""]; nv.target = target; nv.toolTip = @"Makes a new project that plays this role mix in Final Cut without the plugin: the edit inside compound clips, the busses on their audio components. The open project is not changed; the edit of the copy is checked against it."; [sub addItem:[NSMenuItem separatorItem]]; [sub addItem:nv]; }
     [sub addItem:[NSMenuItem separatorItem]];
     NSMenuItem *ih = [[NSMenuItem alloc] initWithTitle:@"Roles Based Mixer Help" action:SEL_("rbHelp:") keyEquivalent:@""]; ih.target = target; ih.toolTip = @"Opens the Roles Based Mixer manual."; [sub addItem:ih];
+    NSMenuItem *ic = [[NSMenuItem alloc] initWithTitle:@"CommandPost Setup Help" action:SEL_("rbHelp:") keyEquivalent:@""]; ic.tag = 1; ic.target = target; ic.toolTip = @"How to use a hardware mixer through CommandPost, step by step."; [sub addItem:ic];
     NSMenuItem *top = [[NSMenuItem alloc] initWithTitle:@"Roles Based Mixer" action:nil keyEquivalent:@""]; top.submenu = sub; top.tag = 0x52427573;
     [host addItem:[NSMenuItem separatorItem]]; [[host.itemArray lastObject] setTag:0x52427573]; [host addItem:top];
     rb_log(@"menu installed in '%@' > Role Bus", host.title);
