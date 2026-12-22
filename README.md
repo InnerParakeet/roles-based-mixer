@@ -37,7 +37,7 @@ Needs the Xcode command line tools (`xcode-select --install`). Quit Final Cut Pr
 - Log: `~/Library/Logs/RolesBasedMixer/rb.log`.
 
 ## Switch it off (without deleting anything)
-- Untick **Splices > Roles Based Mixer > Roles Based Mixer Enabled** (or click the toolbar button). Playback and export are then dry, the Role Mix clips stay as they are, and all edit guards are off. The choice persists (NSUserDefaults key `RBEnabled`); tick it again to switch back on.
+- Untick **Splices > Roles Based Mixer > Roles Based Mixer Enabled** (or click the toolbar button). Playback and export are then dry, the mix clips are taken out of the timeline with their settings saved, and all edit guards are off. The choice persists (NSUserDefaults key `RBEnabled`); tick it again to switch back on, and the mix clips return.
 - Or stop SpliceKit loading the plugin at all: quit Final Cut Pro and move the folder to `~/Library/Application Support/SpliceKit/plugins-disabled/` (move it back to re-enable). Takes effect at the next launch.
 
 ## Uninstall
