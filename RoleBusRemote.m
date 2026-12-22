@@ -1,5 +1,5 @@
 // RoleBusRemote.m -- commands for hardware control surfaces (CommandPost, or anything that talks to SpliceKit's local JSON-RPC port).
-// Included from RoleBus.m. Nothing runs until a client calls one of these commands.
+// Included from RoleBus.m. RoleBusMackie.m calls rr_handle directly; the bridge commands below exist in test builds only.
 //
 // Commands (all under kRRPrefix; a good reply has ok = true; a refused one reaches the client as a JSON-RPC error with a message):
 //   connect    {client}                       keep meters + change events running for this client; reply = same as "state"
@@ -195,6 +195,7 @@ static NSDictionary *rr_handle(NSString *cmd, NSDictionary *p) {
     rr_startTimer();
     return [cmd isEqual:@"level"] || [cmd isEqual:@"pan"] ? rr_continuous(p, u, cmd) : rr_switch(p, u, cmd);
 }
+#ifdef ROLEBUS_TEST_ACCESSORS      // only the test scripts use these over the bridge; release builds take hardware through CommandPost (RoleBusMackie.m) alone
 static void rr_register(void *api) {
     const RRApi *a = api; if (gRRHave || !a || a->apiVersion < 1 || !a->registerMethod) return;
     gRR = *a; gRRHave = YES;
@@ -209,3 +210,6 @@ static void rr_register(void *api) {
         }, @{ @"description": about[cmd], @"readOnly": @([cmd isEqual:@"state"]) });
     rb_log(@"remote: %lu commands registered", (unsigned long)about.count);
 }
+#else
+static void rr_register(void *api) {}
+#endif

@@ -1,8 +1,8 @@
-// RoleBusMackie.m -- control surfaces that speak Mackie Control (MCU), driven from inside the mixer like a DAW would.
-// Works with hardware in Mackie Control mode over CoreMIDI, and with CommandPost 3's DAW Bridge ("CommandPost Mackie Control" ports),
-// which turns every surface CommandPost supports into one Mackie Control.
+// RoleBusMackie.m -- hardware control through CommandPost 3. Its DAW Bridge turns every surface CommandPost supports into one Mackie Control (MCU);
+// the mixer drives that like a DAW would. By design it connects to CommandPost ONLY (installed + its own port name), never to other MIDI devices;
+// test builds (ROLEBUS_TEST_ACCESSORS) accept any port, for the simulated surface.
 // Included from RoleBus.m after RoleBusRemote.m; every edit goes through rr_handle, so undo, live level and arming are the same as there.
-// Off until a surface is chosen in Splices > Roles Based Mixer > Control Surface (NSUserDefaults RBSurfaceName).
+// Off until CommandPost is chosen in Splices > Roles Based Mixer > Control Surface (NSUserDefaults RBSurfaceName).
 //
 // Faders 1-8 = mixer strips in screen order without Master, fader 9 = Master. Bank buttons move 8 strips, Channel buttons 1.
 // V-Pot = pan (press = centre), Rec / Solo / Mute = arm / solo / mute, Play, Stop and Undo do what they say.
@@ -10,7 +10,7 @@
 #import <CoreMIDI/CoreMIDI.h>
 __asm__(".linker_option \"-framework\", \"CoreMIDI\"");      // no extra flag needed wherever this is built
 
-static NSString *const kMCKey = @"RBSurfaceName";
+static NSString *const kMCKey = @"RBSurfaceName", *const kMCPort = @"CommandPost Mackie Control";
 static MIDIClientRef gMCClient; static MIDIPortRef gMCIn, gMCOut; static MIDIEndpointRef gMCSrc, gMCDst;
 static BOOL gMCOn, gMCOnline, gMCHasTouch; static uint8_t gMCDev = 0x14;
 static CFAbsoluteTime gMCAt, gMCQueryT, gMCMeterT, gMCMsgT; static int gMCOffset, gMCCount; static NSString *gMCMsg;
@@ -191,7 +191,15 @@ static void mc_bytes(const uint8_t *b, NSUInteger n) {
 // ---------- ports ----------
 static NSString *mc_name(MIDIEndpointRef e) { CFStringRef s = NULL; MIDIObjectGetStringProperty(e, kMIDIPropertyDisplayName, &s); return s ? CFBridgingRelease(s) : nil; }
 static MIDIEndpointRef mc_find(NSString *name, BOOL src) { ItemCount n = src ? MIDIGetNumberOfSources() : MIDIGetNumberOfDestinations(); for (ItemCount i = 0; i < n; i++) { MIDIEndpointRef e = src ? MIDIGetSource(i) : MIDIGetDestination(i); if ([mc_name(e) isEqual:name]) return e; } return 0; }
-static NSString *mc_chosen(void) { NSString *s = [[NSUserDefaults standardUserDefaults] stringForKey:kMCKey]; return s.length ? s : nil; }
+static BOOL mc_haveCP(void) { return [[NSWorkspace sharedWorkspace] URLForApplicationWithBundleIdentifier:@"com.latenitefilms.CommandPost"] != nil; }
+static NSString *mc_chosen(void) {
+    NSString *s = [[NSUserDefaults standardUserDefaults] stringForKey:kMCKey]; if (!s.length) return nil;
+#ifdef ROLEBUS_TEST_ACCESSORS
+    return s;
+#else
+    return [s isEqual:kMCPort] && mc_haveCP() ? s : nil;      // anything else (1.2.0 could store another device) counts as Off
+#endif
+}
 static void mc_drop(BOOL tell) {
     if (!gMCOn) return;
     for (int i = 0; i < 9; i++) { mc_endTouch(i); gMC[i].touch = NO; gMCUid[i] = nil; }
@@ -224,19 +232,18 @@ static void mc_choose(NSString *name) {
 // ---------- menu: Splices > Roles Based Mixer > Control Surface ----------
 static void mc_menuPick(id self, SEL _cmd, NSMenuItem *it) { NSString *n = it.representedObject; dispatch_async(dispatch_get_main_queue(), ^{ mc_choose(n); }); }
 static void mc_menuUpdate(id self, SEL _cmd, NSMenu *m) {
-    [m removeAllItems]; NSString *cur = mc_chosen(); NSMutableOrderedSet *names = [NSMutableOrderedSet orderedSet];
-    ItemCount n = MIDIGetNumberOfSources(); for (ItemCount i = 0; i < n; i++) { NSString *s = mc_name(MIDIGetSource(i)); if (s) [names addObject:s]; }
-    NSMenuItem *(^add)(NSString *, NSString *) = ^NSMenuItem *(NSString *t, NSString *v) { NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:t action:SEL_("rbSurface:") keyEquivalent:@""]; it.target = self; it.representedObject = v; it.state = v == cur || [v isEqual:cur] ? NSControlStateValueOn : NSControlStateValueOff; [m addItem:it]; return it; };
-    add(@"Off", nil); [m addItem:[NSMenuItem separatorItem]];
-    if (cur && ![names containsObject:cur]) add([cur stringByAppendingString:@" (not connected)"], cur);
-    for (NSString *s in names) add(s, s);
-    if (!names.count && !cur) { NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:@"No MIDI devices found" action:nil keyEquivalent:@""]; [m addItem:it]; }
-    [m addItem:[NSMenuItem separatorItem]]; NSMenuItem *h = [[NSMenuItem alloc] initWithTitle:@"Surface must be in Mackie Control mode" action:nil keyEquivalent:@""]; [m addItem:h];
+    [m removeAllItems]; NSString *cur = mc_chosen(); BOOL have = mc_haveCP(), port = have && mc_find(kMCPort, YES);
+    NSMenuItem *(^add)(NSString *, NSString *, BOOL) = ^NSMenuItem *(NSString *t, NSString *v, BOOL on) { NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:t action:on ? SEL_("rbSurface:") : nil keyEquivalent:@""]; it.target = self; it.representedObject = v; it.state = v == cur || [v isEqual:cur] ? NSControlStateValueOn : NSControlStateValueOff; [m addItem:it]; return it; };
+    add(@"Off", nil, YES); add(@"CommandPost", kMCPort, have);
+#ifdef ROLEBUS_TEST_ACCESSORS
+    ItemCount n = MIDIGetNumberOfSources(); for (ItemCount i = 0; i < n; i++) { NSString *s = mc_name(MIDIGetSource(i)); if (s && ![s isEqual:kMCPort]) add(s, s, YES); }
+#endif
+    if (!port) { [m addItem:[NSMenuItem separatorItem]]; [m addItem:[[NSMenuItem alloc] initWithTitle:have ? @"Turn on the DAW Bridge in CommandPost" : @"Needs CommandPost 3" action:nil keyEquivalent:@""]]; }
 }
 static NSMenuItem *mc_menuItem(void) {
     static id del; if (!del) { NSString *cn = rb_uniq(@"RBSurfaceMenu"); Class c = objc_allocateClassPair([NSObject class], cn.UTF8String, 0); class_addMethod(c, SEL_("menuNeedsUpdate:"), (IMP)mc_menuUpdate, "v@:@"); class_addMethod(c, SEL_("rbSurface:"), (IMP)mc_menuPick, "v@:@"); objc_registerClassPair(c); del = [c new]; }
     NSMenu *m = [[NSMenu alloc] initWithTitle:@"Control Surface"]; m.delegate = del; NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:@"Control Surface" action:nil keyEquivalent:@""]; it.submenu = m;
-    it.toolTip = @"Hardware mixers in Mackie Control mode, or CommandPost's DAW Bridge."; return it;
+    it.toolTip = @"Hardware faders through CommandPost 3 (its DAW Bridge must be on)."; return it;
 }
 #ifdef ROLEBUS_TEST_ACCESSORS
 static NSString *mc_tChoose(id s, SEL c, NSString *n) { return RBM_ON_MAIN(({ mc_choose(n.length ? n : nil); [NSString stringWithFormat:@"on=%d online=%d", gMCOn, gMCOnline]; })); }

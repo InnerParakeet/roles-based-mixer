@@ -27,14 +27,11 @@ The installer downloads `RolesBasedMixer.zip` from the [latest release](https://
 
 On first launch the plugin writes a 2-hour silent audio file (~3 MB) to `~/Library/Application Support/RoleBus/BusSilence.m4a`; the mix clips are made from it. Only one copy of the plugin runs at a time: if it is installed twice (for example on its own and inside a SpliceKit build), the second copy stays off.
 
-## Hardware faders (new in 1.2.0)
-The mixer can be driven by a control surface that speaks **Mackie Control**. Nothing extra to install, and it is off until you choose a surface.
+## Hardware faders (needs CommandPost)
+Hardware mixers and control surfaces work through **[CommandPost](https://commandpost.io) 3**, a separate paid app that supports many devices. Without CommandPost the mixer works as usual, just without hardware. It is off until you switch it on.
 
-**A surface with a Mackie Control mode:** switch it to that mode (not HUI), connect it, then choose it in **Splices > Roles Based Mixer > Control Surface**.
-
-**Any surface [CommandPost](https://commandpost.io) 3 supports:**
-1. In CommandPost, open **Settings > Control Surfaces > DAW Bridge**, turn it on and set Protocol to **Mackie Control**. Quit Logic Pro, so the two don't share the bridge.
-2. In Final Cut Pro, choose **Splices > Roles Based Mixer > Control Surface > CommandPost Mackie Control**.
+1. In CommandPost, add your device, then open **Settings > Control Surfaces > DAW Bridge**, turn it on and set Protocol to **Mackie Control**. Quit Logic Pro, so the two don't share the bridge.
+2. In Final Cut Pro, choose **Splices > Roles Based Mixer > Control Surface > CommandPost**.
 3. On your device's page in CommandPost, assign the **DAW Bridge** actions (Set Track Fader, Toggle Track Mute, Next Track and so on) under **All Applications** or **Final Cut Pro**. CommandPost's own Starter Layout only covers Logic Pro and Pro Tools.
 
 | Control | Does |

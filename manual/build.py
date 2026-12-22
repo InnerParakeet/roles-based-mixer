@@ -128,7 +128,7 @@ BODY = f"""
 <tr><td>Hide / Show Clips</td><td>Hides every clip so only the mixes are left (view only, nothing is edited).</td></tr>
 <tr><td>Show / Hide Role Mixer <span class="k">⌘8</span></td><td>Opens or closes the mixer pane.</td></tr>
 <tr><td>Mixing Style</td><td>Parakeet Mode or Marcus Mode, see <a href="#styles">Mixing styles</a>.</td></tr>
-<tr><td>Control Surface</td><td>Chooses the hardware faders that drive the mixer, see <a href="#hardware">Hardware faders</a>. Off to start with.</td></tr>
+<tr><td>Control Surface</td><td>Turns on hardware faders through CommandPost, see <a href="#hardware">Hardware faders</a>. Off to start with.</td></tr>
 <tr><td>Show Clips with Role Mixes</td><td>On: Show Role Mixes keeps your clips visible. Off: it shows only the mixes.</td></tr>
 <tr><td>Roles Based Mixer Enabled</td><td>Turns the plugin on or off (same as the toolbar button).</td></tr>
 <tr><td>Convert to Native Mix…</td><td>Makes a copy that plays the same mix in Final Cut without the plugin: it builds the compound clips for you and puts the busses on their audio role components.</td></tr>
@@ -247,11 +247,12 @@ BODY = f"""
 </ul>
 
 <h2 id="hardware">Hardware faders</h2>
-<p>The mixer can be driven by a control surface that speaks <b>Mackie Control</b>. It is off until you choose a surface in <b>Splices &gt; Roles Based Mixer &gt; Control Surface</b>.</p>
-<ul>
-<li><b>A surface with a Mackie Control mode:</b> switch it to that mode (not HUI), connect it and choose it in the menu.</li>
-<li><b>Any surface CommandPost 3 supports:</b> in CommandPost, turn on <b>Settings &gt; Control Surfaces &gt; DAW Bridge</b> with Protocol set to <b>Mackie Control</b>, and quit Logic Pro. Choose <b>CommandPost Mackie Control</b> in the menu here. Then assign the <b>DAW Bridge</b> actions to your device in CommandPost, under <b>All Applications</b> or <b>Final Cut Pro</b>.</li>
-</ul>
+<p>Hardware mixers and control surfaces work through <b>CommandPost 3</b>, a separate paid app. Without it the mixer works as usual, just without hardware. It is off until you switch it on.</p>
+<ol>
+<li>In CommandPost, add your device, then turn on <b>Settings &gt; Control Surfaces &gt; DAW Bridge</b> with Protocol set to <b>Mackie Control</b>. Quit Logic Pro, so the two don't share the bridge.</li>
+<li>In Final Cut Pro, choose <b>Splices &gt; Roles Based Mixer &gt; Control Surface &gt; CommandPost</b>.</li>
+<li>On your device's page in CommandPost, assign the <b>DAW Bridge</b> actions (Set Track Fader, Toggle Track Mute, Next Track and so on) under <b>All Applications</b> or <b>Final Cut Pro</b>. CommandPost's own Starter Layout only covers Logic Pro and Pro Tools.</li>
+</ol>
 <table>
 <tr><th>Control</th><th>Does</th></tr>
 <tr><td>Faders 1–8</td><td>The mixer's strips from left to right, without Master</td></tr>
