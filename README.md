@@ -27,6 +27,16 @@ The installer downloads `RolesBasedMixer.zip` from the [latest release](https://
 
 On first launch the plugin writes a 2-hour silent audio file (~3 MB) to `~/Library/Application Support/RoleBus/BusSilence.m4a`; the mix clips are made from it. Only one copy of the plugin runs at a time: if it is installed twice (for example on its own and inside a SpliceKit build), the second copy stays off.
 
+## Something not working?
+[Report a problem](https://github.com/InnerParakeet/roles-based-mixer/issues/new?template=problem.yml) (needs a free GitHub account). Please include:
+- What you did, what you expected, and what happened instead.
+- Your Final Cut Pro and SpliceKit versions.
+- The log file if you can: in Finder, choose **Go > Go to Folder**, paste `~/Library/Logs/RolesBasedMixer` and look for `rb.log`.
+
+Reports are public, and the log can contain project, role and file names, so look through it before you post it.
+
+To rule the mixer out, untick **Splices > Roles Based Mixer > Roles Based Mixer Enabled** and see if the problem goes away.
+
 ## Build from source (developers)
 Needs the Xcode command line tools (`xcode-select --install`). Quit Final Cut Pro first, then run `tools/install.sh` (builds and installs; `tools/install.sh build` only builds). `tools/package.sh` makes the release zip in `build/dist/`.
 

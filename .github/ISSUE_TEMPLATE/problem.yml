@@ -1,0 +1,46 @@
+name: Something isn't working
+description: Tell us what went wrong. You don't need to be technical.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Reports are public. Please leave out client names and anything else you want to keep private.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead. Screenshots help.
+    validations:
+      required: true
+  - type: input
+    id: fcp
+    attributes:
+      label: Final Cut Pro version
+      description: "Final Cut Pro > About Final Cut Pro"
+      placeholder: "13.0.1"
+    validations:
+      required: true
+  - type: input
+    id: splicekit
+    attributes:
+      label: SpliceKit version
+      description: Open the SpliceKit app, then choose SpliceKit > About SpliceKit.
+      placeholder: "4.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: How did you install Roles Based Mixer?
+      options:
+        - The one-line Terminal installer from this page
+        - From the SpliceKit source code
+        - Not sure
+  - type: textarea
+    id: log
+    attributes:
+      label: Log file (optional, but it helps a lot)
+      description: |
+        In Finder, choose Go > Go to Folder, paste ~/Library/Logs/RolesBasedMixer and press Return. Drag rb.log in here.
+        If GitHub won't take it, compress it first (right-click > Compress).
+        The log can contain project, role and file names, so look through it before you post it.
