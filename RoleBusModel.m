@@ -259,6 +259,9 @@ static BOOL rbm_rebuild(void) {
     if (gRBSkipRebuild) return NO;
     id tl = activeTimeline(); if (!tl) return NO;
     if (!bool0(tl, "isPlaying")) return NO;
+    // Moving the playhead while Final Cut is still inside an undo or redo stops playback, so the rebuild waits until that is over.
+    NSUndoManager *um = seqUndoManager();
+    if (um.isUndoing || um.isRedoing) { dispatch_async(dispatch_get_main_queue(), ^{ @try { rbm_rebuild(); } @catch (id e) { rb_log(@"rebuild after undo exception %@", e); } }); return YES; }
     CMTime now = ((CMTime(*)(id,SEL))objc_msgSend)(tl, SEL_("playheadTime"));
     CMTime to = CMTimeAdd(now, CMTimeMake(now.timescale > 0 ? now.timescale / 20 : 1200, now.timescale > 0 ? now.timescale : 24000));
     ((void(*)(id,SEL,CMTime))objc_msgSend)(tl, SEL_("setPlayheadTime:"), to);
