@@ -2,8 +2,12 @@
 
 Per-role and master effect busses for Final Cut Pro without compound clips. Loaded by SpliceKit at launch.
 
+> **Two ways to get the mixer**
+> - **Free:** install this plugin on [SpliceKit 3.3.9](https://github.com/elliotttate/SpliceKit/releases/latest). It also works on LateNite's SpliceKit 4.0 and 4.1.
+> - **Built in:** [SpliceKit 4.2.0 or later](https://github.com/latenitefilms/SpliceKit/releases/latest) from LateNite Films already includes the mixer, so you don't need this plugin. Its installer needs one paid LateNite app from the Mac App Store.
+
 ## Requirements
-- Final Cut Pro patched by [SpliceKit](https://github.com/elliotttate/SpliceKit) (Elliott Tate's v3.3.9, free) or [latenitefilms/SpliceKit](https://github.com/latenitefilms/SpliceKit) 4.x.
+- Final Cut Pro patched by [SpliceKit](https://github.com/elliotttate/SpliceKit) (Elliott Tate's v3.3.9, free) or [latenitefilms/SpliceKit](https://github.com/latenitefilms/SpliceKit) 4.0 or 4.1.
 - Apple silicon Mac, macOS 14 or later.
 - Tested with Final Cut Pro 12.4 and 13.0. The plugin reaches deep into Final Cut's internals, so a new Final Cut version can break it.
 
