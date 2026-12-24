@@ -96,7 +96,7 @@ BODY = f"""
 <a href="#roles">Controls in the Roles list</a><a href="#subroles">Subrole mixes</a><a href="#mixer">The Role Mixer</a>
 <a href="#strip">A channel strip</a><a href="#auto">Writing level automation</a><a href="#effects">Effects</a>
 <a href="#layout">Mixer layout</a><a href="#styles">Mixing styles</a><a href="#hardware">Hardware faders</a><a href="#export">Export, duplicates and where settings live</a>
-<a href="#native">Convert to Native Mix</a><a href="#off">Switching it off</a><a href="#keys">Shortcuts</a><a href="#notes">Good to know</a></nav>
+<a href="#native">Convert to Native Mix</a><a href="#off">Switching it off</a><a href="#keys">Shortcuts</a><a href="#notes">Good to know</a><a href="#help">Something not working?</a></nav>
 
 <h2 id="what">What it does</h2>
 <p>Apple's way of mixing by role is to edit inside a compound clip and mix on the compound's audio role components. Roles Based Mixer gives you those role busses on the normal project, with no compound clip:</p>
@@ -306,6 +306,11 @@ BODY = f"""
 <li>Each role also gets a hidden "<i>Role</i> Mix" subrole for its mix component; it never shows up in the mixer.</li>
 <li>Waveforms of mix components are drawn once and cached; the first view of a long project can take a moment.</li>
 </ul>
+<h2 id="help">Something not working?</h2>
+<p><b>Try your AI assistant first.</b> If it can read files on your Mac, like Claude Code, it can often find the problem in minutes. There's a prompt to paste in on the <a href="https://github.com/InnerParakeet/roles-based-mixer#something-not-working">GitHub page</a>.</p>
+<p><b>Still stuck, or found a fix?</b> <a href="https://github.com/InnerParakeet/roles-based-mixer/issues/new?template=problem.yml">Send it to me</a> (needs a free GitHub account). I'll test fixes and build the good ones into the next version.</p>
+<p>The log is <code>rb.log</code> in <code>~/Library/Logs/RolesBasedMixer</code>.</p>
+<p>It takes a village :)</p>
 <footer>Roles Based Mixer · Inner Parakeet</footer>
 """
 
