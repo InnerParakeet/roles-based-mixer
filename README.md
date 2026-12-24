@@ -54,7 +54,27 @@ CommandPost 3.2.3 has no controls for the Master fader or Undo, so use the Maste
 **Please note:** this has been tested with CommandPost 3.2.3 and with simulated surfaces, not yet with physical hardware. If you try it with a real surface, [tell us how it went](https://github.com/InnerParakeet/roles-based-mixer/issues/new?template=problem.yml).
 
 ## Something not working?
-[Report a problem](https://github.com/InnerParakeet/roles-based-mixer/issues/new?template=problem.yml) (needs a free GitHub account). Please include:
+
+**Try your AI assistant first.** If you use one that can read files on your Mac, such as Claude Code,
+it can often find the problem in minutes. All the source code is here for it to read. Paste this in
+and describe your problem at the end:
+
+```
+I'm having a problem with this Final Cut Pro plugin: https://github.com/InnerParakeet/roles-based-mixer
+Read the README, the manual, the source code and the open and closed issues.
+Then check these logs on my Mac: ~/Library/Logs/RolesBasedMixer/rb.log and ~/Library/Logs/SpliceKit/splicekit.log
+Tell me what's wrong and how to fix it. Ask me before you change anything, and don't touch my Final Cut Pro libraries.
+If it's a bug in the plugin itself, write a short report for the developer: the cause, the exact code change you suggest, and my Final Cut Pro, SpliceKit and plugin versions. Leave out client names and project names.
+My problem:
+```
+
+**Still stuck, or found a bug?**
+[Report a problem](https://github.com/InnerParakeet/roles-based-mixer/issues/new?template=problem.yml) (needs a free GitHub
+account) and include what your assistant found. If it worked out a fix, please send that too, either
+pasted into the report or as a pull request. I'll test it and, if it works, build it into the next
+version so everyone gets it.
+
+No assistant? No problem. Please include:
 - What you did, what you expected, and what happened instead.
 - Your Final Cut Pro and SpliceKit versions.
 - The log file if you can: in Finder, choose **Go > Go to Folder**, paste `~/Library/Logs/RolesBasedMixer` and look for `rb.log`.
@@ -62,6 +82,8 @@ CommandPost 3.2.3 has no controls for the Master fader or Undo, so use the Maste
 Reports are public, and the log can contain project, role and file names, so look through it before you post it.
 
 To rule the mixer out, untick **Splices > Roles Based Mixer > Roles Based Mixer Enabled** and see if the problem goes away.
+
+It takes a village :)
 
 ## Build from source (developers)
 Needs the Xcode command line tools (`xcode-select --install`). Quit Final Cut Pro first, then run `tools/install.sh` (builds and installs; `tools/install.sh build` only builds). `tools/package.sh` makes the release zip in `build/dist/`.
