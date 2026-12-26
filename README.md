@@ -11,6 +11,18 @@ Per-role and master effect busses for Final Cut Pro without compound clips. Load
 - Apple silicon Mac, macOS 14 or later.
 - Tested with Final Cut Pro 12.4 and 13.0. The plugin reaches deep into Final Cut's internals, so a new Final Cut version can break it.
 
+## Tested versions
+Last updated December 26, 2026. All of these were tested on an Apple silicon Mac with macOS 27.2.1 and Final Cut Pro 13.0.1.
+
+| SpliceKit | Mixer | Status |
+|---|---|---|
+| 3.3.9 | This plugin | Works. Main features tested with 1.2.3. The undo fix in 1.2.4 was only tested on SpliceKit 4.1.0. |
+| 4.0.0 | This plugin | Works. Tested with 1.0.1, not with newer versions. |
+| 4.1.0 | This plugin, 1.2.4 | Works. |
+| 4.2.0 | Built in | Works, with two known bugs: muting during playback only takes effect after you stop and play again, and undoing a level change during playback stops playback. Both are fixed in this plugin since 1.2.4, and [the fixes have been sent to SpliceKit](https://github.com/latenitefilms/SpliceKit/pull/8). |
+
+SpliceKit 4.2.0 uses its built-in mixer even if this plugin is installed. A combination that isn't listed hasn't been tested. If you use one, [tell us how it went](https://github.com/InnerParakeet/roles-based-mixer/issues/new?template=problem.yml).
+
 ## Install (ready-made, no developer tools needed)
 1. Quit Final Cut Pro.
 2. Open **Terminal** (Applications > Utilities), paste this line and press Return:
