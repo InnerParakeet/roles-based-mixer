@@ -194,6 +194,12 @@ static void rbm_syncPan(id dst, id src) {
         ((void(*)(id,SEL))objc_msgSend)(dst, SEL_("removeSurroundPannerEffect"));
     }
 }
+// 2026-12-26: the ducking curve travels with a stack on Show / Hide / Convert, but an undo of something else on the mix never brings back old dips
+static BOOL gRBKeepDuck;
+static void rbm_syncDuck(id dst, id src) {
+    if (gRBKeepDuck || !dst || !src) return; id sc = msg0(src, "audioDuckingChannel");
+    if (sc) rbm_chSync(msg0(dst, "demandAudioDuckingChannel"), sc); else if (msg0(dst, "audioDuckingChannel")) ((void(*)(id,SEL))objc_msgSend)(dst, SEL_("releaseAudioDuckingChannel"));
+}
 static void rbm_syncStack(id dst, id src) {
     if (!dst || !src || dst == src) return;
     @try {
@@ -207,18 +213,20 @@ static void rbm_syncStack(id dst, id src) {
                 if (cs && df) ((void(*)(id,SEL,id))objc_msgSend)(df, SEL_("configureWithChannelState:"), cs);
                 BOOL en = [se[i] respondsToSelector:SEL_("enabled")] ? bool0(se[i], "enabled") : bool0(se[i], "isEnabled"); BOOL den = [de[i] respondsToSelector:SEL_("enabled")] ? bool0(de[i], "enabled") : bool0(de[i], "isEnabled"); if (den != en) ((void(*)(id,SEL,BOOL))objc_msgSend)(de[i], SEL_("setEnabled:"), en);
             }
-            rbm_chSync(rbm_levelCh(dst), rbm_levelCh(src)); rbm_syncPan(dst, src);
+            rbm_chSync(rbm_levelCh(dst), rbm_levelCh(src)); rbm_syncPan(dst, src); rbm_syncDuck(dst, src);
             rb_sanitizeStack(dst, @"synced stack (in place)");
             return;
         }
         ((void(*)(id,SEL))objc_msgSend)(dst, SEL_("removeAllEffects"));
         for (id fx in [msg0(src, "effects") copy]) ((void(*)(id,SEL,id))objc_msgSend)(dst, SEL_("addEffect:"), [fx copy]);
-        rbm_chSync(rbm_levelCh(dst), rbm_levelCh(src)); rbm_syncPan(dst, src);
+        rbm_chSync(rbm_levelCh(dst), rbm_levelCh(src)); rbm_syncPan(dst, src); rbm_syncDuck(dst, src);
         rb_sanitizeStack(dst, @"synced stack");      // v470
     } @catch (id e) { rb_log(@"rbm: sync exception %@", e); }
 }
 // Put a snapshot back: plugin-owned stack -> replace or remove the stack entry; shown clip -> sync in place.
-static void rbm_restore(id root, NSString *uuid, id snapObj) {
+static void rbm_restoreNow(id root, NSString *uuid, id snapObj);
+static void rbm_restore(id root, NSString *uuid, id snapObj) { BOOL w = gRBKeepDuck; gRBKeepDuck = YES; @try { rbm_restoreNow(root, uuid, snapObj); } @finally { gRBKeepDuck = w; } }
+static void rbm_restoreNow(id root, NSString *uuid, id snapObj) {
     NSData *snap = [snapObj isKindOfClass:[NSData class]] ? (NSData *)snapObj : nil;
     BOOL isClip = NO; id cur = rbm_stack(root, uuid, NO, &isClip);
     if (!snap || !snap.length) {
@@ -248,7 +256,8 @@ static void rbm_restore(id root, NSString *uuid, id snapObj) {
     NSMutableDictionary *ents = rbm_entries(root, YES);
     NSMutableDictionary *e = ents[uuid];
     if (!e) { e = [@{ @"name": [kBusPrefix stringByAppendingString:rbm_nameOf(root, uuid) ?: @"?"] } mutableCopy]; ents[uuid] = e; }
-    e[@"stack"] = tmp; e[@"stackData"] = snap;
+    if (cur) { gRBKeepDuck = NO; rbm_syncDuck(tmp, cur); gRBKeepDuck = YES; }
+    e[@"stack"] = tmp; e[@"stackData"] = archive(tmp) ?: snap;
 }
 
 // ---------- rebuild, save, notify ----------
@@ -293,8 +302,8 @@ static void rbm_markDirty(id stack) {
     if (!stack) return;
     @try {
         NSMutableArray *objs = [NSMutableArray array];
-        id lc = rbm_levelCh(stack), pc = rbn_panCh(stack);
-        for (id ch in @[lc ?: [NSNull null], pc ?: [NSNull null]]) if ([ch respondsToSelector:SEL_("associatedModelObject")]) { id o = msg0(ch, "associatedModelObject"); if (o && ![objs containsObject:o]) [objs addObject:o]; }
+        id lc = rbm_levelCh(stack), pc = rbn_panCh(stack), kc = msg0(stack, "audioDuckingChannel");
+        for (id ch in @[lc ?: [NSNull null], pc ?: [NSNull null], kc ?: [NSNull null]]) if ([ch respondsToSelector:SEL_("associatedModelObject")]) { id o = msg0(ch, "associatedModelObject"); if (o && ![objs containsObject:o]) [objs addObject:o]; }
         for (id fx in [msg0(stack, "effects") copy]) if (![objs containsObject:fx]) [objs addObject:fx];
         if (![objs containsObject:stack]) [objs addObject:stack];
         for (id o in objs) if ([o respondsToSelector:SEL_("markAsDirty:")]) ((void(*)(id,SEL,id))objc_msgSend)(o, SEL_("markAsDirty:"), nil);
@@ -329,33 +338,42 @@ static void rbm_afterChange(NSArray *uuids, NSString *what) {
 }
 
 // ---------- undo ----------
-static void rbm_registerUndo(NSUndoManager *um, NSDictionary *states, NSString *name) {
+// Final Cut keeps ONE undo history for all projects, and every project of a library has the same role ids. Each step therefore
+// remembers the project it was made in (home). Undone while another project is open it changes nothing there; skip marks the way
+// back, so redo changes nothing either and the step still works once its own project is open again.
+static void rbm_registerUndo(NSUndoManager *um, NSDictionary *states, NSString *name, NSString *home, BOOL skip) {
     [um registerUndoWithTarget:[NSBlockOperation class] handler:^(id t) {
         id root = rbm_root(); NSMutableDictionary *cur = [NSMutableDictionary dictionary];
+        if (skip || !root || ![seqKeyOf(root) isEqual:home]) {
+            rbm_registerUndo(um, states, name, home, !skip);
+            if (!skip) { rb_log(@"rbm: undo step '%@' belongs to another project, nothing changed", name); NSBeep(); }
+            return;
+        }
         for (NSString *u in states) { id st = rbm_stack(root, u, NO, NULL); NSData *d = st ? archive(st) : nil; cur[u] = d ?: [NSNull null]; }
         for (NSString *u in states) rbm_restore(root, u, states[u]);
-        rbm_registerUndo(um, cur, name);                    // the inverse (undo <-> redo)
+        rbm_registerUndo(um, cur, name, home, NO);                    // the inverse (undo <-> redo)
         rbm_afterChange(states.allKeys, @"undo");
     }];
     [um setActionName:name];
 }
-static void rbm_commit(NSDictionary *before, NSString *name, NSString *what) {
+static void rbm_commitFor(NSString *home, NSDictionary *before, NSString *name, NSString *what) {
     NSUndoManager *um = seqUndoManager();
-    if (um) { [um beginUndoGrouping]; rbm_registerUndo(um, before, name); [um endUndoGrouping]; }
+    if (um) { [um beginUndoGrouping]; rbm_registerUndo(um, before, name, home, NO); [um endUndoGrouping]; }
     rbm_afterChange(before.allKeys, what);
 }
+static void rbm_commit(NSDictionary *before, NSString *name, NSString *what) { rbm_commitFor(seqKeyOf(rbm_root()), before, name, what); }
 
 // ---------- edit grouping ----------
-static int gEditDepth; static NSMutableDictionary *gEditBefore; static NSString *gEditName, *gEditWhat;
+static int gEditDepth; static NSMutableDictionary *gEditBefore; static NSString *gEditName, *gEditWhat, *gEditHome;
 static NSString *rbm_begin(NSString *name) {
-    if (gEditDepth++ == 0) { gEditBefore = [NSMutableDictionary dictionary]; gEditName = name.length ? name : @"Edit Bus"; gEditWhat = nil; }
+    if (gEditDepth++ == 0) { gEditBefore = [NSMutableDictionary dictionary]; gEditName = name.length ? name : @"Edit Bus"; gEditWhat = nil; gEditHome = seqKeyOf(rbm_root()); }
     return [NSString stringWithFormat:@"edit depth %d '%@'", gEditDepth, gEditName];
 }
 static NSString *rbm_end(void) {
     if (gEditDepth <= 0) return @"not in an edit";
     if (--gEditDepth > 0) return [NSString stringWithFormat:@"edit depth %d", gEditDepth];
     NSDictionary *b = gEditBefore; NSString *n = gEditName, *w = gEditWhat ?: @"edit"; gEditBefore = nil;
-    if (b.count) rbm_commit(b, n, w);
+    if (b.count) rbm_commitFor(gEditHome, b, n, w);        // home = the project that was open when the edit began
     return [NSString stringWithFormat:@"edit ended: %lu busses, one undo step '%@'", (unsigned long)b.count, n];
 }
 // run a mutation on a role's bus. blk returns nil on success or an error string.

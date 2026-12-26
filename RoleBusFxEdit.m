@@ -55,7 +55,15 @@ static void rbf_closeEffectWindow(id fx);
 @end
 static void rbw_tintForEffect(id fx);
 static void rbf_noteChanged(NSString *uuid) { if (!gFxLast) gFxLast = [NSMutableDictionary dictionary]; gFxLast[uuid] = @(CFAbsoluteTimeGetCurrent()); [[RBFxWatch shared] start]; }
+// The snapshots belong to one project. Role ids are the same in every project of a library, so drop them when another one opens.
+static NSString *gFxHome;
+static void rbf_checkHome(void) {
+    NSString *k = seqKeyOf(rbm_root()); if (!k || [k isEqual:gFxHome]) return;
+    if (gFxHome) { [gFxSnap removeAllObjects]; [gFxHash removeAllObjects]; [gFxLast removeAllObjects]; [gFxWindowRoles removeAllObjects]; [gFxCustomRoles removeAllObjects]; }
+    gFxHome = [k copy];
+}
 static void rbf_snapIfNone(NSString *uuid) {
+    rbf_checkHome();
     if (!gFxSnap) gFxSnap = [NSMutableDictionary dictionary];
     if (gFxSnap[uuid]) return; id root = rbm_root(); id st = rbm_stack(root, uuid, NO, NULL); NSData *d = archive(st); if (d) gFxSnap[uuid] = d;
 }
@@ -102,6 +110,7 @@ static BOOL gFxWatchOff;   // v624 test switch: pause the effect-window watcher 
 - (void)tick:(NSTimer *)t {
     @try {
         if (!gEnabled || gFxWatchOff) return;
+        rbf_checkHome();
         id root = rbm_root(); gFxPolls++;
         for (NSString *u in [gFxWindowRoles copy]) {                                    // window open: parameters change through the AU view, watch the archive
             id st = rbm_stack(root, u, NO, NULL); if (!st) { [gFxWindowRoles removeObject:u]; continue; }
@@ -202,7 +211,7 @@ static NSString *f_rebind(id s, SEL c, int i, NSString *role) {
         if (wc) { @try { ((void(*)(id,SEL))objc_msgSend)(wc, SEL_("unloadAudioUnit")); ((void(*)(id,SEL))objc_msgSend)(wc, SEL_("loadAudioUnit")); r = @"reloaded"; } @catch (id e) { r = [NSString stringWithFormat:@"exception %@", e]; } }
         r; }));
 }
-// v638 helper: save a bus's whole stack (effects + settings + level) and put it back later (used to re-create a speaker' mix 2026-11-28)
+// v638 helper: save a bus's whole stack (effects + settings + level) and put it back later (used to re-create a speaker's mix 2026-11-28)
 static NSMutableDictionary *gStackKeep;
 static NSString *f_keepSave(id s, SEL c, NSString *role, NSString *path) {
     return RBM_ON_MAIN(({ id root = rbm_root(); NSString *u = rbm_resolve(root, role); BOOL isClip = NO; id st = u ? rbm_stack(root, u, NO, &isClip) : nil; NSData *d = st ? archive(st) : nil; NSString *r = @"no stack";

@@ -97,6 +97,22 @@ static NSDictionary *rbn_idsig(NSXMLElement *resources) {
     }
     return m;
 }
+// Final Cut numbers text styles across the whole export, so the same title can use ts1 in one file and ts7 in the other.
+// Name a style by its place among the definitions in its own title. A reference without a definition stays as it is.
+static NSString *rbn_textStyleID(NSXMLElement *e, NSXMLNode *a) {
+    BOOL definition = [e.name isEqualToString:@"text-style-def"] && [a.name isEqualToString:@"id"];
+    if (!definition && !([e.name isEqualToString:@"text-style"] && [a.name isEqualToString:@"ref"])) return nil;
+    for (NSXMLNode *owner = e.parent; owner; owner = owner.parent) {
+        NSUInteger place = 0;
+        for (NSXMLNode *c in owner.children) {
+            if (![c.name isEqualToString:@"text-style-def"]) continue;
+            place++;
+            if ([rbn_attr((NSXMLElement *)c, @"id") isEqualToString:a.stringValue]) return [NSString stringWithFormat:@"style %lu", (unsigned long)place];
+        }
+        if (place) return nil;
+    }
+    return nil;
+}
 static void rbn_canon(NSXMLNode *n, NSDictionary *sig, NSMutableString *out, int *count) {
     if (n.kind == NSXMLTextKind) { NSString *t = [n.stringValue stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]; if (t.length) [out appendFormat:@"\"%@\"", t]; return; }
     if (![n isKindOfClass:[NSXMLElement class]]) return;
@@ -109,6 +125,7 @@ static void rbn_canon(NSXMLNode *n, NSDictionary *sig, NSMutableString *out, int
         if ([a.name isEqualToString:@"modDate"]) continue;
         NSString *v = a.stringValue;
         if (([a.name isEqualToString:@"ref"] || [a.name isEqualToString:@"format"]) && sig[v]) v = sig[v];
+        v = rbn_textStyleID(e, a) ?: v;
         [at addObject:[NSString stringWithFormat:@"%@=%@", a.name, v]];
     }
     [at sortUsingSelector:@selector(compare:)];
@@ -140,6 +157,7 @@ static void rbn_canonSorted(NSXMLElement *e, NSDictionary *sig, NSMutableString 
         if ([a.name isEqualToString:@"modDate"]) continue;
         NSString *v = a.stringValue;
         if (([a.name isEqualToString:@"ref"] || [a.name isEqualToString:@"format"] || [a.name isEqualToString:@"dataLocator"]) && sig[v]) v = sig[v];
+        v = rbn_textStyleID(e, a) ?: v;
         // XML spelling that Final Cut changes on a round trip without changing the edit:
         if ([a.name isEqualToString:@"lane"] && rbn_isItem(e)) continue;      // the lane is part of the placement key (checked there)
         if ([e.name isEqualToString:@"param"] && [a.name isEqualToString:@"key"] && rbn_attr(e, @"name").length) continue;      // internal parameter number (renumbered on import; the name identifies it)
@@ -454,6 +472,7 @@ static NSString *rbn2_copyStack(id dst, id src, BOOL *panned, BOOL *okOut) {
             if (cs && df) ((void(*)(id,SEL,id))objc_msgSend)(df, SEL_("configureWithChannelState:"), cs);
             if (panned) *panned = YES;
         }
+        rbm_syncDuck(dst, src);
         rbm_markDirty(dst);
         if (okOut) *okOut = YES;
         double g = stackVolume(dst); return [NSString stringWithFormat:@"%lu effect(s), level %+.1f dB%@", (unsigned long)n, g > 0 ? 20.0 * log10(g) : -INFINITY, sp ? @", pan" : @""];
@@ -486,7 +505,7 @@ static id rbn2_compound(id seq, id root, NSString *name, NSString **why) {
     if (!spine.count) { *why = @"the timeline is empty"; return nil; }
     NSMutableArray *all = [spine mutableCopy];
     // 2026-12-05: only connected clips (lane != 0). Lane-0 anchored items are markers / keyword ranges attached to their clip; keyword ranges
-    // can report 10-day source ranges, and handing them to the compound command shifted the whole a long test project edit by ~82 days inside the compound.
+    // can report 10-day source ranges, and handing them to the compound command shifted the whole edit by ~82 days inside the compound.
     NSUInteger skipped = 0;
     for (id it in [spine arrayByAddingObject:root]) { id an = msg0(it, "anchoredItems"); for (id a in ([an respondsToSelector:@selector(allObjects)] ? [an allObjects] : an)) {
         long ln = 0; @try { ln = ((long(*)(id,SEL))objc_msgSend)(a, SEL_("actualAnchoredLane")); } @catch (id e) {}
@@ -690,7 +709,7 @@ static void rbn2_convertCopy(id pr, id lib, NSString *origName, NSString *newNam
     BOOL begun = NO;
     if (activeSequence() != seq) { id ec0 = rbn2_editorContainer(); if ([ec0 respondsToSelector:SEL_("loadEditorForSequence:")]) ((void(*)(id,SEL,id))objc_msgSend)(ec0, SEL_("loadEditorForSequence:"), seq); }
     rbn2_fullReload(@"copy opened");      // view = model (no plugin filters while busy) before the first edit
-    // 2026-12-05 (third a long test project crash, 11:45, same place: insertItemComponent:inGroupedItemComponentsWithEventType: during the compound command, with every plugin
+    // 2026-12-05 (third crash in a long test project, 11:45, same place: insertItemComponent:inGroupedItemComponentsWithEventType: during the compound command, with every plugin
     // view hook passing through): the grouped item components are FCP's Audio Lanes. Turn Audio Lanes OFF in the copy before any edit (view setting of the copy only).
     @try { int tg = 0; while (tg < 2 && rbm_lanesOff() == 0) { ((void(*)(id,SEL,id))objc_msgSend)(activeTimeline(), SEL_("toggleAllAudioLanes:"), nil); tg++; }
         rb_log(@"native2: Audio Lanes in the copy: %d toggle(s), lanes off now %lu, organized %d", tg, (unsigned long)rbm_lanesOff(), rbl2_organized()); if (tg) rbn2_fullReload(@"audio lanes off"); } @catch (id e) { rb_log(@"native2: audio lanes off threw %@", e); }

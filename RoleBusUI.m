@@ -17,7 +17,7 @@ static void rbui_save(NSString *key) {
     id root = rbm_root(); NSMutableDictionary *f = [[NSDictionary dictionaryWithContentsOfFile:storePath(key)] mutableCopy] ?: [@{ @"project": seqNameOf(root) ?: @"", @"id": key, @"busses": @{}, @"version": @2 } mutableCopy];
     [[NSFileManager defaultManager] createDirectoryAtPath:[key stringByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:nil];
     NSMutableDictionary *s = rbui_state(key); NSMutableDictionary *o = [NSMutableDictionary dictionary];
-    if ([s[@"hideClips"] boolValue]) o[@"hideClips"] = @YES; NSArray *hs = s[@"hiddenSubs"]; if (hs.count) o[@"hiddenSubs"] = hs; if (s[@"subsView"]) o[@"subsView"] = s[@"subsView"]; if ([s[@"bypass"] count]) o[@"bypass"] = s[@"bypass"]; if ([s[@"swShown"] count]) o[@"swShown"] = s[@"swShown"]; if ([s[@"swHidden"] count]) o[@"swHidden"] = s[@"swHidden"];      // sw*: Single Window style
+    if ([s[@"hideClips"] boolValue]) o[@"hideClips"] = @YES; NSArray *hs = s[@"hiddenSubs"]; if (hs.count) o[@"hiddenSubs"] = hs; if (s[@"subsView"]) o[@"subsView"] = s[@"subsView"]; if ([s[@"bypass"] count]) o[@"bypass"] = s[@"bypass"]; if ([s[@"duck"] count]) o[@"duck"] = s[@"duck"]; if ([s[@"swShown"] count]) o[@"swShown"] = s[@"swShown"]; if ([s[@"swHidden"] count]) o[@"swHidden"] = s[@"swHidden"];      // sw*: Single Window style
     if (o.count) f[@"ui"] = o; else [f removeObjectForKey:@"ui"];
     [f writeToFile:storePath(key) atomically:YES];
 }
