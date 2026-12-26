@@ -194,12 +194,6 @@ static void rbm_syncPan(id dst, id src) {
         ((void(*)(id,SEL))objc_msgSend)(dst, SEL_("removeSurroundPannerEffect"));
     }
 }
-// 2026-12-26: the ducking curve travels with a stack on Show / Hide / Convert, but an undo of something else on the mix never brings back old dips
-static BOOL gRBKeepDuck;
-static void rbm_syncDuck(id dst, id src) {
-    if (gRBKeepDuck || !dst || !src) return; id sc = msg0(src, "audioDuckingChannel");
-    if (sc) rbm_chSync(msg0(dst, "demandAudioDuckingChannel"), sc); else if (msg0(dst, "audioDuckingChannel")) ((void(*)(id,SEL))objc_msgSend)(dst, SEL_("releaseAudioDuckingChannel"));
-}
 static void rbm_syncStack(id dst, id src) {
     if (!dst || !src || dst == src) return;
     @try {
@@ -213,20 +207,18 @@ static void rbm_syncStack(id dst, id src) {
                 if (cs && df) ((void(*)(id,SEL,id))objc_msgSend)(df, SEL_("configureWithChannelState:"), cs);
                 BOOL en = [se[i] respondsToSelector:SEL_("enabled")] ? bool0(se[i], "enabled") : bool0(se[i], "isEnabled"); BOOL den = [de[i] respondsToSelector:SEL_("enabled")] ? bool0(de[i], "enabled") : bool0(de[i], "isEnabled"); if (den != en) ((void(*)(id,SEL,BOOL))objc_msgSend)(de[i], SEL_("setEnabled:"), en);
             }
-            rbm_chSync(rbm_levelCh(dst), rbm_levelCh(src)); rbm_syncPan(dst, src); rbm_syncDuck(dst, src);
+            rbm_chSync(rbm_levelCh(dst), rbm_levelCh(src)); rbm_syncPan(dst, src);
             rb_sanitizeStack(dst, @"synced stack (in place)");
             return;
         }
         ((void(*)(id,SEL))objc_msgSend)(dst, SEL_("removeAllEffects"));
         for (id fx in [msg0(src, "effects") copy]) ((void(*)(id,SEL,id))objc_msgSend)(dst, SEL_("addEffect:"), [fx copy]);
-        rbm_chSync(rbm_levelCh(dst), rbm_levelCh(src)); rbm_syncPan(dst, src); rbm_syncDuck(dst, src);
+        rbm_chSync(rbm_levelCh(dst), rbm_levelCh(src)); rbm_syncPan(dst, src);
         rb_sanitizeStack(dst, @"synced stack");      // v470
     } @catch (id e) { rb_log(@"rbm: sync exception %@", e); }
 }
 // Put a snapshot back: plugin-owned stack -> replace or remove the stack entry; shown clip -> sync in place.
-static void rbm_restoreNow(id root, NSString *uuid, id snapObj);
-static void rbm_restore(id root, NSString *uuid, id snapObj) { BOOL w = gRBKeepDuck; gRBKeepDuck = YES; @try { rbm_restoreNow(root, uuid, snapObj); } @finally { gRBKeepDuck = w; } }
-static void rbm_restoreNow(id root, NSString *uuid, id snapObj) {
+static void rbm_restore(id root, NSString *uuid, id snapObj) {
     NSData *snap = [snapObj isKindOfClass:[NSData class]] ? (NSData *)snapObj : nil;
     BOOL isClip = NO; id cur = rbm_stack(root, uuid, NO, &isClip);
     if (!snap || !snap.length) {
@@ -256,8 +248,7 @@ static void rbm_restoreNow(id root, NSString *uuid, id snapObj) {
     NSMutableDictionary *ents = rbm_entries(root, YES);
     NSMutableDictionary *e = ents[uuid];
     if (!e) { e = [@{ @"name": [kBusPrefix stringByAppendingString:rbm_nameOf(root, uuid) ?: @"?"] } mutableCopy]; ents[uuid] = e; }
-    if (cur) { gRBKeepDuck = NO; rbm_syncDuck(tmp, cur); gRBKeepDuck = YES; }
-    e[@"stack"] = tmp; e[@"stackData"] = archive(tmp) ?: snap;
+    e[@"stack"] = tmp; e[@"stackData"] = snap;
 }
 
 // ---------- rebuild, save, notify ----------
@@ -302,8 +293,8 @@ static void rbm_markDirty(id stack) {
     if (!stack) return;
     @try {
         NSMutableArray *objs = [NSMutableArray array];
-        id lc = rbm_levelCh(stack), pc = rbn_panCh(stack), kc = msg0(stack, "audioDuckingChannel");
-        for (id ch in @[lc ?: [NSNull null], pc ?: [NSNull null], kc ?: [NSNull null]]) if ([ch respondsToSelector:SEL_("associatedModelObject")]) { id o = msg0(ch, "associatedModelObject"); if (o && ![objs containsObject:o]) [objs addObject:o]; }
+        id lc = rbm_levelCh(stack), pc = rbn_panCh(stack);
+        for (id ch in @[lc ?: [NSNull null], pc ?: [NSNull null]]) if ([ch respondsToSelector:SEL_("associatedModelObject")]) { id o = msg0(ch, "associatedModelObject"); if (o && ![objs containsObject:o]) [objs addObject:o]; }
         for (id fx in [msg0(stack, "effects") copy]) if (![objs containsObject:fx]) [objs addObject:fx];
         if (![objs containsObject:stack]) [objs addObject:stack];
         for (id o in objs) if ([o respondsToSelector:SEL_("markAsDirty:")]) ((void(*)(id,SEL,id))objc_msgSend)(o, SEL_("markAsDirty:"), nil);

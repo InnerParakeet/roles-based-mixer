@@ -472,7 +472,6 @@ static NSString *rbn2_copyStack(id dst, id src, BOOL *panned, BOOL *okOut) {
             if (cs && df) ((void(*)(id,SEL,id))objc_msgSend)(df, SEL_("configureWithChannelState:"), cs);
             if (panned) *panned = YES;
         }
-        rbm_syncDuck(dst, src);
         rbm_markDirty(dst);
         if (okOut) *okOut = YES;
         double g = stackVolume(dst); return [NSString stringWithFormat:@"%lu effect(s), level %+.1f dB%@", (unsigned long)n, g > 0 ? 20.0 * log10(g) : -INFINITY, sp ? @", pan" : @""];
@@ -505,7 +504,7 @@ static id rbn2_compound(id seq, id root, NSString *name, NSString **why) {
     if (!spine.count) { *why = @"the timeline is empty"; return nil; }
     NSMutableArray *all = [spine mutableCopy];
     // 2026-12-05: only connected clips (lane != 0). Lane-0 anchored items are markers / keyword ranges attached to their clip; keyword ranges
-    // can report 10-day source ranges, and handing them to the compound command shifted the whole edit by ~82 days inside the compound.
+    // can report 10-day source ranges, and handing them to the compound command shifted the whole a long test project edit by ~82 days inside the compound.
     NSUInteger skipped = 0;
     for (id it in [spine arrayByAddingObject:root]) { id an = msg0(it, "anchoredItems"); for (id a in ([an respondsToSelector:@selector(allObjects)] ? [an allObjects] : an)) {
         long ln = 0; @try { ln = ((long(*)(id,SEL))objc_msgSend)(a, SEL_("actualAnchoredLane")); } @catch (id e) {}
@@ -709,7 +708,7 @@ static void rbn2_convertCopy(id pr, id lib, NSString *origName, NSString *newNam
     BOOL begun = NO;
     if (activeSequence() != seq) { id ec0 = rbn2_editorContainer(); if ([ec0 respondsToSelector:SEL_("loadEditorForSequence:")]) ((void(*)(id,SEL,id))objc_msgSend)(ec0, SEL_("loadEditorForSequence:"), seq); }
     rbn2_fullReload(@"copy opened");      // view = model (no plugin filters while busy) before the first edit
-    // 2026-12-05 (third crash in a long test project, 11:45, same place: insertItemComponent:inGroupedItemComponentsWithEventType: during the compound command, with every plugin
+    // 2026-12-05 (third a long test project crash, 11:45, same place: insertItemComponent:inGroupedItemComponentsWithEventType: during the compound command, with every plugin
     // view hook passing through): the grouped item components are FCP's Audio Lanes. Turn Audio Lanes OFF in the copy before any edit (view setting of the copy only).
     @try { int tg = 0; while (tg < 2 && rbm_lanesOff() == 0) { ((void(*)(id,SEL,id))objc_msgSend)(activeTimeline(), SEL_("toggleAllAudioLanes:"), nil); tg++; }
         rb_log(@"native2: Audio Lanes in the copy: %d toggle(s), lanes off now %lu, organized %d", tg, (unsigned long)rbm_lanesOff(), rbl2_organized()); if (tg) rbn2_fullReload(@"audio lanes off"); } @catch (id e) { rb_log(@"native2: audio lanes off threw %@", e); }

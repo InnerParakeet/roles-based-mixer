@@ -132,7 +132,7 @@ static void rbsm_tileClick(NSString *uid) {      // M tile: on = add a fresh sub
         NSDictionary *want = rbsm_desired(root); (void)want; NSDictionary *g = rbx_subGroups(YES); NSDictionary *one = nil;
         for (NSString *mu in g) for (NSDictionary *sb in g[mu]) if ([sb[@"uuid"] isEqual:uid] && !rbIsMixSubrole(sb[@"role"]) && rbsm_subMixMain(sb[@"role"])) one = @{ uid: @{ @"role": sb[@"role"], @"name": sb[@"name"], @"main": mu } };
         if (!one) return;
-        NSMutableDictionary *ents = rbm_entries(root, NO); if (ents[uid]) { [ents removeObjectForKey:uid]; }      rbk_forget(uid);      // fresh: 0 dB, no effects
+        NSMutableDictionary *ents = rbm_entries(root, NO); if (ents[uid]) { [ents removeObjectForKey:uid]; }      // fresh: 0 dB, no effects
         gSMActName = @"Add Subrole Mix"; rbsm_show(one); gSMActName = nil; rbm_rebuild(); return; }
     // remove + forget
     NSString *seqKey = seqKeyOf(root); NSMutableDictionary *ents = rbm_entries(root, NO);

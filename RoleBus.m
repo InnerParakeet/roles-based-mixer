@@ -205,7 +205,6 @@ static BOOL rbsm_expanded(NSString *mainUID);      // RoleBusSubMix.m
 static void rbc_paintCurves(void); static void rbl_poll(void);
 static void rbst_poll(void); static void rbst_register(Class meta);      // RoleBusStyle.m (v393) static void rbl_register(Class meta);
 static NSArray *gFakeSel; static int gSelFreeze, gSelAllow;      // v337 virtual selection / selection freeze (RoleBusFocus.m)
-static void rbk_poll(void); static void rbku_install(void); static void rbk_register(Class meta); static void rbk_forget(NSString *uid);      // RoleBusDuck(UI).m
 static BOOL rbsm_isDialogueMain(id role); static BOOL rbsm_subMixMain(id role); static void rbsm_raise(id clip, NSString *key, BOOL main); static void rbsm_replant(id seq, id container, id clip, NSString *key, id role, BOOL main); static void rbsm_setClipOn(id seq, id clip, BOOL on);
 static void rbsm_reconcile(void); static void rbrm_reconcile(void); static NSString *rbsel_keep(NSString *(^op)(void));
 static void rbg_lateInstall(void); static void rbg_pollMixes(void); static void rbmn_syncButton(void); static NSMutableDictionary *rbui_state(NSString *key); static BOOL rbui_inSubsView(id root); static NSString *rbui_mixTitle(BOOL opt); static BOOL gRBFNoFocus;
@@ -492,8 +491,6 @@ static BOOL stackActive(id stack) {
         if ([msg0(stack, "effects") count] > 0) return YES;
         id ch = msg0(stack, "audioLevelChannel");     // a level curve with keyframes counts even if its value at 0 s is 0 dB
         if (ch && [ch respondsToSelector:SEL_("keyframeCount")] && ((long(*)(id,SEL))objc_msgSend)(ch, SEL_("keyframeCount")) > 0) return YES;
-        id dk = msg0(stack, "audioDuckingChannel");     // ducking (RoleBusDuck.m) needs the bus too
-        if (dk && [dk respondsToSelector:SEL_("keyframeCount")] && ((long(*)(id,SEL))objc_msgSend)(dk, SEL_("keyframeCount")) > 0) return YES;
         return fabs(stackVolume(stack) - 1.0) > 0.001;
     } @catch (id e) { return YES; }
 }
@@ -706,7 +703,7 @@ static NSMutableDictionary *gMasterPending;      // @(source ptr) -> NSMutableAr
 // v603 (2026-11-23): an entry is matched only by an inner request with the SAME playRoles as its outer request (the effects bus copies the
 // options), and expires after 3 s. Before, any inner request "for playback" took a pending count, so the dry inner request of a SUBROLE bus
 // (playRoles = that subrole) was answered with a whole role mix; with leftover counts (outer builds whose inner never came were never
-// cleared) a subrole bus nested inside itself ~30 times (a long test project: a speaker's EQ + DeEsser 30x in series; another speaker's solo went silent after an EQ edit).
+// cleared) a subrole bus nested inside itself ~30 times (a long test project: a speaker's EQ + DeEsser 30x in series; a speaker's solo went silent after an EQ edit).
 static NSString *rbRolesKey(NSSet *roles) { NSMutableArray *u = [NSMutableArray array]; for (id r in roles) [u addObject:uidOfRole(r) ?: @"?"]; [u sortUsingSelector:@selector(compare:)]; return [u componentsJoinedByString:@","]; }
 static void rbMPAdd(NSNumber *key, NSString *rk) { @synchronized (gMasterPending) { NSMutableArray *a = gMasterPending[key]; if (!a) gMasterPending[key] = a = [NSMutableArray array]; [a addObject:@{ @"t": @(CFAbsoluteTimeGetCurrent()), @"rk": rk ?: @"" }]; } }
 static BOOL rbMPTake(NSNumber *key, NSString *rk) {       // YES = one matching entry removed
@@ -1954,8 +1951,6 @@ static void rbw_pollLog(id s, SEL c, BOOL on) { gPollLog = on; }
 #include "RoleBusHover.m"
 #include "RoleBusRemote.m"
 #include "RoleBusMackie.m"
-#include "RoleBusDuck.m"
-#include "RoleBusDuckUI.m"
 
 // gWantMeters: true while a view that shows meters is on screen (mixer pane, a Roles-index accessory, a role lane) -> engine builds a child per audio role
 static void rb_restoreMixerSoon(void) {     // restore the mixer pane the way the user left it (NSUserDefaults RBMixerWanted, default ON)
@@ -1975,7 +1970,7 @@ static void rb_startWantPoll(void) {
             static BOOL idleWas; BOOL idle = gEnabled && rb_idleHere(); if (idle != idleWas) { idleWas = idle; rb_log(@"poll: %@", idle ? @"idle (Native Mix project or inside a compound clip)" : @"active again"); }
             if (gEnabled && !idle) { id r0 = rbm_root(); if (r0) (void)seqKeyOf(r0); rbRefreshLiveMix();
 #define RBT(call) { double t0_ = CACurrentMediaTime(); call; if (gPollLog) { double d_ = (CACurrentMediaTime() - t0_) * 1000; gPollAcc[gPollIdx] += d_; if (d_ > gPollMax[gPollIdx]) gPollMax[gPollIdx] = d_; } gPollIdx++; }
-                gPollIdx = 0; rbdup_poll(); RBT(rbrg_healIfNeeded()) RBT(rb_restoreOnOpen()) RBT(rbo_subLanePoll()) RBT(rbrm_reconcile()) RBT(rbsm_reconcile()) RBT(rbg_pollMixes()) RBT(rbl_poll()) RBT(rbc_paintCurves()) RBT(rbst_poll()) rbsw_poll(); rbk_poll(); gPollN++; } else if (!gEnabled) rb_sweepWhileOff(); rbmn_syncButton(); rbg_lateInstall(); rbku_install();   // v162: notices a changed start timecode
+                gPollIdx = 0; rbdup_poll(); RBT(rbrg_healIfNeeded()) RBT(rb_restoreOnOpen()) RBT(rbo_subLanePoll()) RBT(rbrm_reconcile()) RBT(rbsm_reconcile()) RBT(rbg_pollMixes()) RBT(rbl_poll()) RBT(rbc_paintCurves()) RBT(rbst_poll()) rbsw_poll(); gPollN++; } else if (!gEnabled) rb_sweepWhileOff(); rbmn_syncButton(); rbg_lateInstall();   // v162: notices a changed start timecode
         } @catch (id e) {}
     }];
 }
@@ -2027,7 +2022,7 @@ static void rb_boot(void) {
     if (!(rbxFlags & 1)) rbl2_install(meta);
     if (!(rbxFlags & 2)) rbx_install(meta);
     rbs_install(meta); rbf_install(meta); rbn_install(meta); rbq_install(meta); rbw_install(meta);
-    rbrm_register(meta); rbo_installSub(meta); rbo_installTestHelpers(meta); rbsm_register(meta); rbl_register(meta); rbc_register(meta); rbmn_register(meta); rbui_register(meta); rbby_register(meta); rbst_register(meta); rbrg_register(meta); rbrg_install(); rbg_install(meta); rbtint_install(); rbo_install(meta); rbdup_install(meta); rbn_register(meta); rbk_register(meta);
+    rbrm_register(meta); rbo_installSub(meta); rbo_installTestHelpers(meta); rbsm_register(meta); rbl_register(meta); rbc_register(meta); rbmn_register(meta); rbui_register(meta); rbby_register(meta); rbst_register(meta); rbrg_register(meta); rbrg_install(); rbg_install(meta); rbtint_install(); rbo_install(meta); rbdup_install(meta); rbn_register(meta);
     rbov_installC(); gg_install();
 #ifdef ROLEBUS_TEST_ACCESSORS
     class_replaceMethod(meta, SEL_("rb_s_roles"), (IMP)c_roles, "@@:");

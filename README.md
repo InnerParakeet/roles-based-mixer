@@ -4,7 +4,7 @@ Per-role and master effect busses for Final Cut Pro without compound clips. Load
 
 > **Two ways to get the mixer**
 > - **Free:** install this plugin on [SpliceKit 3.3.9](https://github.com/elliotttate/SpliceKit/releases/latest). It also works on LateNite's SpliceKit 4.0 and 4.1.
-> - **Built in:** [SpliceKit 4.2.0 or later](https://github.com/latenitefilms/SpliceKit/releases/latest) from LateNite Films already includes the mixer, so you don't need this plugin. Its installer needs one paid LateNite app from the Mac App Store. It doesn't have Ducking, which is new in this plugin.
+> - **Built in:** [SpliceKit 4.2.0 or later](https://github.com/latenitefilms/SpliceKit/releases/latest) from LateNite Films already includes the mixer, so you don't need this plugin. Its installer needs one paid LateNite app from the Mac App Store.
 
 ## Requirements
 - Final Cut Pro patched by [SpliceKit](https://github.com/elliotttate/SpliceKit) (Elliott Tate's v3.3.9, free) or [latenitefilms/SpliceKit](https://github.com/latenitefilms/SpliceKit) 4.0 or 4.1.
@@ -16,9 +16,9 @@ Last updated December 26, 2026. All of these were tested on an Apple silicon Mac
 
 | SpliceKit | Mixer | Status |
 |---|---|---|
-| 3.3.9 | This plugin | Works. Main features tested with 1.2.3. Everything added since then, including Ducking, was only tested on SpliceKit 4.1.0. |
+| 3.3.9 | This plugin | Works. Main features tested with 1.2.3. The fixes in 1.2.4 and later were only tested on SpliceKit 4.1.0. |
 | 4.0.0 | This plugin | Works. Tested with 1.0.1, not with newer versions. |
-| 4.1.0 | This plugin, 1.3.0 | Works. |
+| 4.1.0 | This plugin, 1.3.1 | Works. |
 | 4.2.0 | Built in | Works, with two known bugs: muting during playback only takes effect after you stop and play again, and undoing a level change during playback stops playback. Both are fixed in this plugin since 1.2.4, and [the fixes have been sent to SpliceKit](https://github.com/latenitefilms/SpliceKit/pull/8). |
 
 SpliceKit 4.2.0 uses its built-in mixer even if this plugin is installed. A combination that isn't listed hasn't been tested. If you use one, [tell us how it went](https://github.com/InnerParakeet/roles-based-mixer/issues/new?template=problem.yml).
@@ -42,11 +42,6 @@ curl -fsSL https://raw.githubusercontent.com/InnerParakeet/roles-based-mixer/mai
 The installer downloads `RolesBasedMixer.zip` from the [latest release](https://github.com/InnerParakeet/roles-based-mixer/releases/latest), checks it against its published checksum and copies it into `~/Library/Application Support/SpliceKit/plugins/com.innerparakeet.rolebus/`. Please use the Terminal line rather than downloading the zip in a browser: macOS blocks plugins downloaded through a browser.
 
 On first launch the plugin writes a 2-hour silent audio file (~3 MB) to `~/Library/Application Support/RoleBus/BusSilence.m4a`; the mix clips are made from it. Only one copy of the plugin runs at a time: if it is installed twice (for example on its own and inside a SpliceKit build), the second copy stays off.
-
-## Ducking
-Lowers the music (or another role) under the dialogue by itself. Select the mix component of Music, open the **Audio inspector** and tick **Ducking**. The plugin listens to both mixes in the background, finds the speech and draws the dips. Your volume line, faders and effects stay as they are, and **Convert** turns the dips into normal volume keyframes. The manual explains each setting.
-
-What it listened to is cached in `~/Library/Caches/RolesBasedMixer/Ducking/`, which is safe to delete.
 
 ## Hardware faders (needs CommandPost)
 Hardware mixers and control surfaces work through **[CommandPost](https://commandpost.io) 3**, a separate paid app that supports many devices. Without CommandPost the mixer works as usual, just without hardware. It is off until you switch it on.

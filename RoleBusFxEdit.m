@@ -211,7 +211,7 @@ static NSString *f_rebind(id s, SEL c, int i, NSString *role) {
         if (wc) { @try { ((void(*)(id,SEL))objc_msgSend)(wc, SEL_("unloadAudioUnit")); ((void(*)(id,SEL))objc_msgSend)(wc, SEL_("loadAudioUnit")); r = @"reloaded"; } @catch (id e) { r = [NSString stringWithFormat:@"exception %@", e]; } }
         r; }));
 }
-// v638 helper: save a bus's whole stack (effects + settings + level) and put it back later (used to re-create a speaker's mix 2026-11-28)
+// v638 helper: save a bus's whole stack (effects + settings + level) and put it back later (used to re-create a speaker' mix 2026-11-28)
 static NSMutableDictionary *gStackKeep;
 static NSString *f_keepSave(id s, SEL c, NSString *role, NSString *path) {
     return RBM_ON_MAIN(({ id root = rbm_root(); NSString *u = rbm_resolve(root, role); BOOL isClip = NO; id st = u ? rbm_stack(root, u, NO, &isClip) : nil; NSData *d = st ? archive(st) : nil; NSString *r = @"no stack";

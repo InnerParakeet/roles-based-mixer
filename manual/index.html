@@ -28,7 +28,7 @@ footer{margin-top:60px;color:var(--dim);font-size:13px}
 <nav class="toc"><b>Contents</b>
 <a href="#what">What it does</a><a href="#start">Getting started</a><a href="#mixes">Role mixes in the timeline</a>
 <a href="#roles">Controls in the Roles list</a><a href="#subroles">Subrole mixes</a><a href="#mixer">The Role Mixer</a>
-<a href="#strip">A channel strip</a><a href="#auto">Writing level automation</a><a href="#effects">Effects</a><a href="#ducking">Ducking</a>
+<a href="#strip">A channel strip</a><a href="#auto">Writing level automation</a><a href="#effects">Effects</a>
 <a href="#layout">Mixer layout</a><a href="#styles">Mixing styles</a><a href="#hardware">Hardware faders</a><a href="#export">Export, duplicates and where settings live</a>
 <a href="#native">Convert to Native Mix</a><a href="#off">Switching it off</a><a href="#keys">Shortcuts</a><a href="#notes">Good to know</a><a href="#help">Something not working?</a></nav>
 
@@ -133,19 +133,6 @@ footer{margin-top:60px;color:var(--dim);font-size:13px}
 <li>Changes you make in an effect window are heard at once and are one undo step.</li>
 <li>Space and the usual playback keys work while an effect window is in front.</li>
 </ul>
-
-<h2 id="ducking">Ducking</h2>
-<p>Ducking lowers a role under the dialogue by itself. Select the mix component of the role you want lowered (normally Music), open the <b>Audio inspector</b> and tick <b>Ducking</b>. The plugin listens to both mixes in the background, finds the speech and draws the dips. You see them in the mix component's waveform.</p>
-<figure><svg viewBox="0 0 398 170" class="shot" role="img" aria-label="Ducking in the Audio inspector, with the mix component of Music selected." style="max-width:440px"><image href="img/ducking.jpg" x="0" y="0" width="398" height="170"/></svg><figcaption>Ducking in the Audio inspector, with the mix component of Music selected.</figcaption></figure>
-<ul>
-<li><b>Duck Under</b>: the role or subrole to listen to. Dialogue by default.</li>
-<li><b>Amount</b>: how far the music sits under the voice. 40% is about 16 dB, 50% about 20 dB. Each song gets one steady level.</li>
-<li><b>Match Voice Level</b>: off by default. On: the music dips further for quieter voices.</li>
-<li><b>Timing</b>: Fade Down, Fade Up, and Bridge Pauses (pauses shorter than this keep the music down).</li>
-<li><b>Analysis</b>: tells you whether the dips match your edit. They update by themselves a few seconds after an edit; during playback they wait until you stop. The wand listens to everything again and uses the faders as they are now.</li>
-<li><b>Convert</b>: turns the dips into volume keyframes you can drag, and switches Ducking off.</li>
-</ul>
-<p>Your volume line, faders and effects are not touched: the dips come on top, and moving a fader doesn't change them. <b>Already Low Enough</b> means the music already sits that far under the voice, so there is nothing to lower. The first analysis takes about a minute for 12 minutes of timeline with many effects.</p>
 
 <h2 id="layout">Mixer layout: beside or below the viewer</h2>
 <p>Choose <b>View &gt; Below the Viewer</b> in the mixer's own header to put it under the picture, like Scopes in vertical layout.</p>
