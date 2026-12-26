@@ -144,6 +144,7 @@ static void rbn_canonSorted(NSXMLElement *e, NSDictionary *sig, NSMutableString 
         if ([a.name isEqualToString:@"lane"] && rbn_isItem(e)) continue;      // the lane is part of the placement key (checked there)
         if ([e.name isEqualToString:@"param"] && [a.name isEqualToString:@"key"] && rbn_attr(e, @"name").length) continue;      // internal parameter number (renumbered on import; the name identifies it)
         if ([a.name hasSuffix:@"ole"]) { NSRange d = [v rangeOfString:@"."]; if (d.location != NSNotFound && [[v substringFromIndex:d.location + 1] caseInsensitiveCompare:[[v substringToIndex:d.location] stringByAppendingString:@"-1"]] == NSOrderedSame) v = [v substringToIndex:d.location]; }      // "x.x-1" = role x (its default subrole)
+        if ([e.name isEqualToString:@"keyword"] && [a.name isEqualToString:@"value"]) v = v.lowercaseString;      // Final Cut treats "Boat" and "boat" as one keyword and may write either spelling
         if (rbn_isTimeValue(v)) { RBNTime t = rbn_parse(v); v = [NSString stringWithFormat:@"%.6fs", (double)t.n / (double)t.d]; }      // rational spelling / rounding below a microsecond
         [at addObject:[NSString stringWithFormat:@"%@=%@", a.name, v]];
     }
@@ -191,6 +192,7 @@ static NSMutableDictionary *rbn_itemsOf(NSXMLElement *seq, NSDictionary *sig) {
     return items;
 }
 static NSXMLElement *gRBNOrigSeq; static NSDictionary *gRBNOrigSig;
+static BOOL gRBNCheckClean;      // the last comparison found no difference at all
 // returns the report lines; *cutsOK = every clip in the same place, length, lane, source, role
 static NSString *rbn_compare(NSXMLElement *seqA, NSDictionary *sigA, NSXMLElement *seqB, NSDictionary *sigB, BOOL *cutsOK) {
     NSMutableDictionary *a = rbn_itemsOf(seqA, sigA), *b = rbn_itemsOf(seqB, sigB);
@@ -206,7 +208,7 @@ static NSString *rbn_compare(NSXMLElement *seqA, NSDictionary *sigA, NSXMLElemen
     }
     for (NSString *k in missing) rb_log(@"native: MISSING in the copy: %@", k);
     for (NSString *k in extra) rb_log(@"native: EXTRA in the copy: %@", k);
-    *cutsOK = !missing.count && !extra.count;
+    *cutsOK = !missing.count && !extra.count; gRBNCheckClean = *cutsOK && !changed.count;
     NSMutableString *r = [NSMutableString string];
     if (*cutsOK) [r appendFormat:@"Cuts: identical. All %lu clips are in the same place, with the same length, lane, source and role.", (unsigned long)na];
     else [r appendFormat:@"Cuts: DIFFERENT. %lu clip(s) of the original are not in the same place in the copy, %lu are new. Do not send it; see ~/Library/Logs/RolesBasedMixer/rb.log.", (unsigned long)missing.count, (unsigned long)extra.count];
@@ -610,6 +612,7 @@ static NSString *rbn2_captureOriginal(id seq) {
     return nil;
 }
 static NSString *rbn2_check(id copySeq, NSString *innerName) {
+    gRBNCheckClean = NO;
     NSString *err = nil, *ver = nil;
     NSXMLDocument *d = rbn_exportDoc(copySeq, [NSTemporaryDirectory() stringByAppendingPathComponent:@"rolebus-native-check.fcpxmld"], &err, &ver);
     if (!d) return [NSString stringWithFormat:@"The copy could not be exported for the check (%@).", err];
@@ -637,6 +640,17 @@ static NSString *rbn2_check(id copySeq, NSString *innerName) {
     }
     BOOL ok = NO;
     return [rbn_compare(gRBN2OrigSeq, gRBN2OrigSig, inner, rbn_idsig(res), &ok) stringByAppendingString:pad];
+}
+// Final Cut can still be settling the compound edit when the copy is first exported: a few clips then show a video effect as on / off / missing,
+// and the same copy exported later matches exactly. So a difference is only reported when it is still there after reading the copy again.
+#define RBN_REREADS 3
+static void rbn2_checkSettled(id copySeq, NSString *innerName, int tries, void (^done)(NSString *report)) {
+    double wait[RBN_REREADS + 1] = { 2, 3, 6, 10 };
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait[tries] * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        NSString *chk = rbn2_check(copySeq, innerName);
+        if (!gRBNCheckClean && tries < RBN_REREADS) { rb_log(@"native2: the check found differences, reading the copy again (%d of %d)", tries + 1, RBN_REREADS); rbn2_checkSettled(copySeq, innerName, tries + 1, done); return; }
+        done(chk);
+    });
 }
 static id rbn2_editorContainer(void) { return msg0([NSApp delegate], "activeEditorContainer"); }
 static NSSet *rbn2_projectSet(id lib) { NSMutableSet *s = [NSMutableSet set]; for (id ev in msg0(lib, "events")) for (id pr in msg0(ev, "projects")) [s addObject:[NSValue valueWithNonretainedObject:pr]]; return s; }
@@ -755,11 +769,8 @@ static void rbn2_convertCopy(id pr, id lib, NSString *origName, NSString *newNam
         rbNativeForget(sf); gRBGen++;
     }
     NSString *summary = [notes componentsJoinedByString:@"\n"];
-    // 2026-12-05: export the copy for the check 2 s later. Exported right away (a long test project), 12 clips showed disabled video effects as enabled / missing;
-    // the same copy exported afterwards matched the original exactly (a transient state while Final Cut settles the compound edit).
     NSString *nn = newName;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        NSString *chk = rbn2_check(seq, innerName);
+    rbn2_checkSettled(seq, innerName, 0, ^(NSString *chk) {
         rbn_finish([NSString stringWithFormat:@"Created \"%@\" from \"%@\" (Final Cut's own Duplicate, then compound clips).\n%@\n\n%@", nn, origName, summary, chk], alert);
     });
 }

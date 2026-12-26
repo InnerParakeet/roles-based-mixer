@@ -16,9 +16,9 @@ Last updated December 26, 2026. All of these were tested on an Apple silicon Mac
 
 | SpliceKit | Mixer | Status |
 |---|---|---|
-| 3.3.9 | This plugin | Works. Main features tested with 1.2.3. The undo fix in 1.2.4 was only tested on SpliceKit 4.1.0. |
+| 3.3.9 | This plugin | Works. Main features tested with 1.2.3. The fixes in 1.2.4 and 1.2.5 were only tested on SpliceKit 4.1.0. |
 | 4.0.0 | This plugin | Works. Tested with 1.0.1, not with newer versions. |
-| 4.1.0 | This plugin, 1.2.4 | Works. |
+| 4.1.0 | This plugin, 1.2.5 | Works. |
 | 4.2.0 | Built in | Works, with two known bugs: muting during playback only takes effect after you stop and play again, and undoing a level change during playback stops playback. Both are fixed in this plugin since 1.2.4, and [the fixes have been sent to SpliceKit](https://github.com/latenitefilms/SpliceKit/pull/8). |
 
 SpliceKit 4.2.0 uses its built-in mixer even if this plugin is installed. A combination that isn't listed hasn't been tested. If you use one, [tell us how it went](https://github.com/InnerParakeet/roles-based-mixer/issues/new?template=problem.yml).
