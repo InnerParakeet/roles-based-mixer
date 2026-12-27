@@ -12,16 +12,17 @@ Per-role and master effect busses for Final Cut Pro without compound clips. Load
 - Tested with Final Cut Pro 12.4 and 13.0. The plugin reaches deep into Final Cut's internals, so a new Final Cut version can break it.
 
 ## Tested versions
-Last updated December 26, 2026. All of these were tested on an Apple silicon Mac with macOS 27.2.1 and Final Cut Pro 13.0.1.
+Last updated December 27, 2026. All of these were tested on an Apple silicon Mac with macOS 27.2.1 and Final Cut Pro 13.0.1.
 
 | SpliceKit | Mixer | Status |
 |---|---|---|
 | 3.3.9 | This plugin | Works. Main features tested with 1.2.3. The fixes in 1.2.4 and later were only tested on SpliceKit 4.1.0. |
 | 4.0.0 | This plugin | Works. Tested with 1.0.1, not with newer versions. |
 | 4.1.0 | This plugin, 1.3.1 | Works. |
-| 4.2.0 | Built in | Works, with two known bugs: muting during playback only takes effect after you stop and play again, and undoing a level change during playback stops playback. Both are fixed in this plugin since 1.2.4, and [the fixes have been sent to SpliceKit](https://github.com/latenitefilms/SpliceKit/pull/8). |
+| 4.2.0 | Built in | Update to 4.2.1. In 4.2.0, muting during playback only takes effect after you stop and play again, and undoing a level change during playback stops playback. |
+| 4.2.1 | Built in | Works. Both 4.2.0 bugs are [fixed](https://github.com/latenitefilms/SpliceKit/pull/8). We tested its mixer code loaded into SpliceKit 4.1.0, not the finished 4.2.1 app. Export wasn't tested. |
 
-SpliceKit 4.2.0 uses its built-in mixer even if this plugin is installed. A combination that isn't listed hasn't been tested. If you use one, [tell us how it went](https://github.com/InnerParakeet/roles-based-mixer/issues/new?template=problem.yml).
+SpliceKit 4.2.0 and later use the built-in mixer even if this plugin is installed. A combination that isn't listed hasn't been tested. If you use one, [tell us how it went](https://github.com/InnerParakeet/roles-based-mixer/issues/new?template=problem.yml).
 
 ## Install (ready-made, no developer tools needed)
 1. Quit Final Cut Pro.
