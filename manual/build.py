@@ -278,6 +278,7 @@ BODY = f"""
 
 <h2 id="native">Convert to Native Mix</h2>
 <p><b>Splices &gt; Roles Based Mixer &gt; Convert to Native Mix…</b> makes a new project called "<i>name</i> Native Mix" that plays the same mix in Final Cut <b>without the plugin</b>: the edit goes inside compound clips, subrole busses on the inner compound's subrole components, role busses on the outer compound's role components, and the Master bus on the outer clip. Your open project is not changed. Afterwards the copy's edit is checked against the original and you get a report. Levels and effects come out the same; dynamics effects can differ by a hair right at edit points.</p>
+<p>If Master has effects, they work on the whole mix in the copy too. For that, Final Cut adds all roles together first, so the copy's audio has one role, <b>Mixed Audio</b>. To export separate role stems, use the original project. Without effects on Master the copy keeps its roles. Copies made with version 1.3.1 or older ran Master's effects on each role separately, so a limiter there did not hold its ceiling: convert those projects again.</p>
 
 <h2 id="off">Switching it off</h2>
 <ul>

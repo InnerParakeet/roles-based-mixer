@@ -585,6 +585,27 @@ static void rbn2_applyComponents(id cmp, long long mode, NSDictionary *busses, d
         if (!ok && errOut && !*errOut) *errOut = [NSString stringWithFormat:@"could not apply bus \"%@\" (%@)", nm, r];
     }
 }
+// Final Cut plays a clip's own effects on every role component separately, unless the clip has a "mixdown role": then its components are added up first
+// and the effects get the sum ("Effects at clip level mix audio components to a single role"). Its Add Effect command and its FCPXML importer set that role;
+// putting effects on the stack directly does not. Same steps as -[FFXMLImporter updateAudioMixdownRoleGroupForObject:]. Without effects nothing changes.
+// Returns nil when fine, else why it could not be done (a limiter on Master would then let the sum go over its ceiling).
+static NSString *rbn2_sumMaster(id clip, NSMutableArray *notes) {
+    @try {
+        SEL should = SEL_("shouldMixdownToRoleGroupForHasUserEffects:numActiveAudioComponentSources:"), set = SEL_("setMixdownRoleGroup:"), get = SEL_("mixdownRoleGroup"), pick = SEL_("mixdownRoleGroupForRoles:inLibrary:");
+        if (![msg0(msg0(clip, "localAudioEffects"), "effects") count]) return nil;
+        id rc = objc_getClass("FFRole");
+        if (![clip respondsToSelector:should] || ![clip respondsToSelector:set] || ![clip respondsToSelector:get] || ![rc respondsToSelector:pick]) return @"this version of Final Cut has no mixdown role for Master's effects";
+        if (!((BOOL(*)(id,SEL,id,id))objc_msgSend)(clip, should, nil, nil)) { rb_log(@"native2: Master has effects, Final Cut needs no mixdown role"); return nil; }
+        id roles = msg0(msg0(clip, "audioComponentsLayoutMap"), "activeRoles");
+        id role = ((id(*)(id,SEL,id,id))objc_msgSend)(rc, pick, roles, msg0(clip, "library"));
+        if (role) ((void(*)(id,SEL,id))objc_msgSend)(clip, set, role);
+        id now = msg0(clip, "mixdownRoleGroup");
+        rb_log(@"native2: mixdown role for Master's effects: %@ (from %lu roles)", str(msg0(now, "displayName")), (unsigned long)[roles count]);
+        if (!now) return @"Final Cut did not take a mixdown role for Master's effects";
+        [notes addObject:[NSString stringWithFormat:@"Master's effects work on the whole mix, so this copy's audio is one role (%@). Export separate role stems from the original project.", str(msg0(now, "displayName")) ?: @"Mixed Audio"]];
+        return nil;
+    } @catch (NSException *e) { return [NSString stringWithFormat:@"mixdown role for Master's effects: %@", e.reason]; }
+}
 static NSString *rbn2_busName(id root, NSString *u, BOOL sub) {
     NSString *nm = rbm_nameOf(root, u); if (nm.length && ![nm isEqual:u]) return nm;
     for (id r in [msg0(root, "roles") copy]) {
@@ -762,6 +783,7 @@ static void rbn2_convertCopy(id pr, id lib, NSString *origName, NSString *newNam
                     NSString *mr = rbn2_copyStack(ms, masterStack, NULL, &mok);
                     [notes addObject:[NSString stringWithFormat:@"Master: %@", mr]];
                     if (!mok) why = [NSString stringWithFormat:@"could not apply Master bus (%@)", mr];
+                    if (!why) why = rbn2_sumMaster(outer, notes);
                 }
             }
         }

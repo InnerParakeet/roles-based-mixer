@@ -18,7 +18,7 @@ Last updated December 27, 2026. All of these were tested on an Apple silicon Mac
 |---|---|---|
 | 3.3.9 | This plugin | Works. Main features tested with 1.2.3. The fixes in 1.2.4 and later were only tested on SpliceKit 4.1.0. |
 | 4.0.0 | This plugin | Works. Tested with 1.0.1, not with newer versions. |
-| 4.1.0 | This plugin, 1.3.1 | Works. |
+| 4.1.0 | This plugin, 1.3.2 | Works. |
 | 4.2.0 | Built in | Update to 4.2.1. In 4.2.0, muting during playback only takes effect after you stop and play again, and undoing a level change during playback stops playback. |
 | 4.2.1 | Built in | Works. Both 4.2.0 bugs are [fixed](https://github.com/latenitefilms/SpliceKit/pull/8). We tested its mixer code loaded into SpliceKit 4.1.0, not the finished 4.2.1 app. Export wasn't tested. |
 
